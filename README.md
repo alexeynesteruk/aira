@@ -28,7 +28,7 @@ make browser-test
 
 Prerequisites: uv and Node 24/npm. The app can boot without credentials. Direct OpenAI assessments require a server-side key and model. See [compatible endpoint settings](docs/model-provider.md#reviewer-configuration) for other configurations.
 
-1. `cp .env.example .env` and set `OPENAI_API_KEY` and `AIRA_MODEL` (server-side only — the key never reaches the browser).
+1. For a new installation, run `cp .env.example .env`. Edit the active settings at the top of `.env` and set `OPENAI_API_KEY` and `AIRA_MODEL` for direct OpenAI. For Gemini or another compatible endpoint, see [Model providers](#model-providers).
 2. `./scripts/launch.sh` — installs locked dependencies, builds the UI, and serves everything at http://localhost:8000.
 3. Optionally verify model access once: `uv run --project backend python -m app.llm.preflight` — it writes the verification record into the data directory, so readiness reports it. To list accessible models from an OpenAI-compatible endpoint without billable calls, run `uv run --project backend python -m app.llm.preflight --list-models`.
 4. Upload a policy and use **Prepare document** to build its reusable rule set without a chart. Inspect coverage, extraction steps, issues, and saved versions. Prepare a chart independently, or let **Start assessment** prepare both automatically. Open **Policy requirements** or **Sourced chart facts** to inspect individual citations. Select saved versions, fill optional request metadata, and assess. If a status request fails, retry the status check to reconnect to the same job. Results retain their exact build IDs and export JSON or Markdown.
@@ -71,13 +71,13 @@ make browser-test  # saved Playwright journeys against the built UI
 
 Both targets run with no model credentials and make no live inference calls. `make check` must pass before each implementation package is marked complete.
 
-The local command is `./scripts/launch.sh`. It serves the review UI and API and starts processing once `OPENAI_API_KEY`/`AIRA_MODEL` are configured. The supplied pair has been run live to an applicability mismatch. That is not a scored checklist and not a claim that every guideline is complete.
+The [sample chart](examples/charts/robert_mitchell_chart_final.pdf) requests a pacemaker. The [sample guideline](examples/guidelines/bcbs_fl_02-33000-31_2025-08-15.pdf) covers vein procedures. The recorded live run correctly stopped at a mismatch before scoring any requirements.
 
 ## Long-document preparation
 
 The [WP-19 implementation](docs/results/wp19-implementation.md) uses full-source structural chunks, immutable section outputs, bounded group reconciliation, a final scope merge when needed, source-coverage audits, and deterministic graph compilation. Saved guideline rules and chart facts are independent. A new patient or changed request reuses the policy build; a changed policy reuses chart facts. Failed builds retain completed checkpoints for linked retry. Rebuild creates a new version; it does not replace a saved assessment.
 
-Direct OpenAI uses backend-only `OPENAI_API_KEY`, explicit `AIRA_MODEL` and the Responses API. To select an OpenAI-compatible endpoint, set `OPENAI_BASE_URL` and `AIRA_MODEL` in `.env`. The [provider guide](docs/model-provider.md#reviewer-configuration) covers authentication, transport and environment precedence. Health reports the active connection and model without exposing the key.
+Chart preparation must fit one request. `AIRA_BUILD_INPUT_TOKENS` defaults to 60,000 and counts UTF-8 input bytes, schema and instruction overhead, and reserved output tokens. Oversized charts fail with `unsupported_input` without truncation. Check the model's context limit before raising this budget.
 
 Standalone CLI preparation uses the same service and adapter:
 
@@ -86,6 +86,20 @@ uv run --project backend python -m app.cli prepare --role policy --document path
 ```
 
 Use `--role chart` for chart facts. These are billable operations. The [feature](docs/features/19-long-document-rule-compilation.md), [implementation plan](docs/plans/long-document-rule-compilation.md), and [research log](docs/research/long-document-rule-extraction.md) describe the design, tasks, and remaining live release gates. Unsupported exceptions, unresolved references, and audit discrepancies block readiness; approval does not remove those blockers. A build's source coverage is a processing ledger, not a semantic-completeness certificate.
+
+## Model providers
+
+Direct OpenAI uses the Responses API. Set the model and key on the server and leave the base URL unset. The [provider guide](docs/model-provider.md#reviewer-configuration) covers authentication, transport and environment precedence.
+
+For Gemini, edit the active settings in your local `.env` file using the [template](.env.example) as a guide. Set `OPENAI_API_KEY` to the key for that endpoint, then use the following values in `.env`. Check for exported shell variables that could override the key or model.
+
+```dotenv
+OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+AIRA_LLM_BACKEND=openai_compatible
+AIRA_MODEL=gemini-2.5-flash
+```
+
+This example selects chat completions and omits the LiteLLM-specific timeout field. It illustrates routing only. Model availability and accuracy require separate live verification. The commented timeout and output settings in the template come from the [recorded sample run](docs/how-the-application-works.md) on a different endpoint.
 
 ## Project documentation
 

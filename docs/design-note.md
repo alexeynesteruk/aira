@@ -9,15 +9,21 @@ Staff can prepare and inspect a guideline and chart independently. Aira saves th
 ## Where judgment lives
 
 - **Model:** policy text → criteria, connectives, sections, and predicate kinds; candidate applicability; chart facts and narrative finding statuses. Every claim must be backed by exact quotes, and the model's output is treated as an untrusted candidate.
-- **Code:** page accounting and input rejection; exact-quote citation resolution; graph validation; recomputing numeric and date findings from cited quantities; three-valued AND/OR; readiness blockers; the status/outcome lifecycle. Nothing payer- or procedure-specific.
+- **Code:** page accounting and input rejection; exact-quote citation resolution; source coverage checks; graph compilation and validation; recomputing numeric and date findings from cited quantities; three-valued AND/OR; readiness blockers; the status/outcome lifecycle. Nothing payer- or procedure-specific.
 - **Staff:** select/clarify request metadata; resolve metadata conflicts with a reason; resolve clinical contradictions by adding documentation (no override); the final submission decision.
 
 ## Data vs code
 
-- **Data:** original PDFs, extraction revisions, versioned policy builds (criteria, paths, nodes, sections and issues), facts/findings, staff annotations, configuration (model, limits), and the reviewed evaluation expectations.
+- **Data:** original PDFs, extraction revisions, versioned policy builds (criteria, paths, nodes, sections, issues and coverage), chart fact builds, checkpoints, findings, staff annotations, configuration (model, limits), and the reviewed evaluation expectations.
 - **Code:** prompts (versioned + hashed), schemas, validators, the evaluator, the workflow.
 
 Consequence: a new guideline needs no code change — it is data. A new kind of rule semantics (calendar-month durations, unit conversion) needs code, and until then surfaces as a blocking review issue rather than a guess. The BCBS vein policy appears only in tests and examples.
+
+## Guideline preparation and reuse
+
+The compiler groups whole source blocks into sections. Each section needs interpretation and an audit. Additional calls reconcile references and merge procedure scopes as needed. The [recorded 14-page guideline](how-the-application-works.md) produced 39 sections and took tens of minutes to prepare. The call count and runtime depend on the source, model and retries.
+
+Later assessments can reuse the completed version. If a build fails, a linked retry can reuse compatible checkpoints. Missing audit coverage prevents publication as a complete build. Independent review still has to establish that the extracted rules reflect the source.
 
 ## What breaks first — guideline change
 
