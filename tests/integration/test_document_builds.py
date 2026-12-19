@@ -4,6 +4,7 @@ import asyncio
 import json
 import sqlite3
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -208,6 +209,12 @@ async def test_coalescing_interrupt_and_explicit_budget_failure(tmp_path):
         builds.submit(doc.document_id), builds.submit(doc.document_id)
     )
     assert first.build_id == second.build_id
+    with pytest.raises(StorageConflict, match="active"):
+        await builds.submit(doc.document_id, BuildRequest(rebuild=True))
+    queued = await builds.submit(upload(store, identity="waiting").document_id)
+    # Simulate a long wait behind the active job, beyond a single model call deadline.
+    old = queued.model_copy(update={"updated_at": queued.updated_at - timedelta(hours=1)})
+    assert builds._unattended(old).status == "queued"
     await asyncio.sleep(0.1)
     await builds.close()
     assert store.get_build(first.build_id).status == "interrupted"

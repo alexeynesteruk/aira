@@ -417,6 +417,8 @@ class LocalStore:
                 "SELECT * FROM document_builds WHERE build_id=?", (build_id,)
             ).fetchone()
             if row is None:
+                if selected is None:
+                    raise StorageNotFound("Document build not found")
                 raise StorageIntegrityError("Build reuse origin is missing")
             record = self._build(row)
             selected = selected or record

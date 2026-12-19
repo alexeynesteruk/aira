@@ -223,12 +223,30 @@ class CitationResolver:
             bbox=block.bbox,
         )
 
+    def cited_quantities(self, span: SourceSpan, unit: str) -> tuple[Decimal, ...]:
+        """Read quantities inside a validated span with the original token boundaries.
+
+        For example, quoting just '3 mm' must not turn '13 mm' or '3 mm/s'
+        into an independent diameter. Uncited measurements stay excluded.
+        """
+        extraction = self._extractions[span.document_id]
+        block = next(
+            item for item in self._blocks(extraction, span.page) if item.block_id == span.block_id
+        )
+        return _quantities(block.text, unit, start=span.start, end=span.end)
+
     def validate_policy(self, policy: Policy) -> None:
         expected_id = self.document_id_for_role(DocumentRole.POLICY)
         document, _ = self._document(policy.document_id, expected_id)
         if policy.document_sha256 != document.sha256:
             raise CitationError("wrong_hash", "Policy identity does not match its document")
-        for record in (*policy.criteria, *policy.nodes, *policy.sections, *policy.issues):
+        for record in (
+            *policy.criteria,
+            *policy.nodes,
+            *policy.sections,
+            *policy.issues,
+            *policy.paths,
+        ):
             for source in record.sources:
                 self.validate(source, expected_document_id=expected_id)
 
@@ -292,13 +310,17 @@ def _contains(text: str, phrase: str) -> bool:
     )
 
 
-def _quantities(text: str, unit: str) -> tuple[Decimal, ...]:
-    units = "|".join(re.escape(alias) for alias in _UNITS[unit])
+def _quantities(
+    text: str, unit: str, *, start: int = 0, end: int | None = None
+) -> tuple[Decimal, ...]:
+    units = "|".join(re.escape(alias).replace(r"\ ", r"\s+") for alias in _UNITS[unit])
     pattern = rf"(?<![\w.,+\-])({_NUMBER})\s*(?:{units})(?!\w)"
     return tuple(
         Decimal(match.group(1))
         for match in re.finditer(pattern, text, re.IGNORECASE)
-        if not re.match(r"\s*(?:[/^²³]|(?:Hg|H2O|per)\b)", text[match.end() :], re.IGNORECASE)
+        if match.start() >= start
+        and (end is None or match.end() <= end)
+        and not re.match(r"\s*(?:[/^²³]|(?:Hg|H2O|per)\b)", text[match.end() :], re.IGNORECASE)
     )
 
 
@@ -468,8 +490,12 @@ def check_predicate(
         elif fact.value is None:
             reasons.append("missing_numeric_value")
         else:
-            quantity_texts = tuple(text for text in texts if _quantities(text, unit))
-            values = {value for text in quantity_texts for value in _quantities(text, unit)}
+            measurements = [
+                (text, resolver.cited_quantities(source, unit))
+                for text, source in zip(texts, fact.sources, strict=True)
+            ]
+            quantity_texts = tuple(text for text, numbers in measurements if numbers)
+            values = {value for _, numbers in measurements for value in numbers}
             if values != {Decimal(str(fact.value))}:
                 reasons.append("unverified_or_ambiguous_numeric_value")
             # ISO date separators are not numeric ranges. Dates are checked by role above.
@@ -490,7 +516,11 @@ def check_predicate(
                 for text in quantity_texts
             ):
                 reasons.append("quantity_context_not_in_same_passage")
-            policy_values = {value for text in policy_texts for value in _quantities(text, unit)}
+            policy_values = {
+                value
+                for source in criterion.sources
+                for value in resolver.cited_quantities(source, unit)
+            }
             if Decimal(str(predicate.threshold)) not in policy_values:
                 reasons.append("unverified_policy_threshold")
         if not reasons and fact.value is not None:
@@ -565,6 +595,12 @@ def validate_findings(
     resolver.validate_facts(facts)
     criteria = {item.criterion_id: item for item in policy.criteria}
     by_fact = {fact.fact_id: fact for fact in facts}
+    # An extraction may record a disagreement on just one of the two facts.
+    conflicts: dict[str, set[str]] = {fact.fact_id: set() for fact in facts}
+    for fact in facts:
+        for other_id in fact.conflicting_fact_ids:
+            conflicts[fact.fact_id].add(other_id)
+            conflicts[other_id].add(fact.fact_id)
     by_finding = {finding.criterion_id: finding for finding in findings}
     if len(by_finding) != len(findings) or by_finding.keys() != criteria.keys():
         raise EvidenceValidationError("Exactly one finding is required for every policy criterion")
@@ -579,11 +615,13 @@ def validate_findings(
         reasons: list[str] = []
         checks: list[PredicateCheck] = []
         references: list[EvidenceReference] = []
+        partners: set[str] = set()
         for reference in finding.evidence:
             fact = by_fact[reference.fact_id]
             if reference.relation == EvidenceRelation.CONTEXT:
                 references.append(reference)
                 continue
+            partners.update(conflicts[fact.fact_id])
             if isinstance(criterion.predicate, NarrativePredicate):
                 texts = _source_texts(fact.sources, resolver)
                 reasons.extend(_known_fact_reasons(fact))
@@ -600,6 +638,13 @@ def validate_findings(
                     LogicalValue.UNKNOWN: EvidenceRelation.CONTEXT,
                 }[check.logical_value]
                 references.append(EvidenceReference(fact_id=fact.fact_id, relation=relation))
+        if partners:
+            reasons.append("fact_conflict_unresolved")
+            cited = {ref.fact_id for ref in references}
+            references.extend(
+                EvidenceReference(fact_id=partner, relation=EvidenceRelation.CONTEXT)
+                for partner in sorted(partners - cited)
+            )
         values = {check.logical_value for check in checks}
         if reasons:
             status = EvidenceStatus.NEEDS_REVIEW

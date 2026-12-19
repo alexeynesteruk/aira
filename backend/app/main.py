@@ -21,7 +21,7 @@ from app.api import (
     request_validation_error,
     router,
 )
-from app.assessment.build_config import build_limits_from_environment
+from app.assessment.build_config import InvalidBuildLimit, build_limits_from_environment
 from app.assessment.stages import StageInterpreter
 from app.assessment.workflow import (
     WorkflowEngine,
@@ -118,19 +118,26 @@ def create_app(
         env_file = Path(".env")
     if parser_config is None:
         parser_config = NativePdfConfig()
+    invalid_timeout = False
     if limits is None:
         values = dotenv_values(env_file) if env_file.is_file() else {}
         raw_timeout = os.environ.get(
             "AIRA_WORKFLOW_STAGE_TIMEOUT_SECONDS",
             values.get("AIRA_WORKFLOW_STAGE_TIMEOUT_SECONDS") or "90",
         ).strip()
-        limits = WorkflowLimits(stage_timeout_seconds=float(raw_timeout))
+        try:
+            limits = WorkflowLimits(stage_timeout_seconds=float(raw_timeout))
+        except ValueError:
+            invalid_timeout = True
+            limits = WorkflowLimits()  # No worker is started with these fallback settings.
     if interpreter is not None and configuration is None:
         raise ValueError("An injected interpreter requires explicit configuration")
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         missing: list[str] = []
+        if invalid_timeout:
+            missing.append("Set AIRA_WORKFLOW_STAGE_TIMEOUT_SECONDS to a positive finite number.")
         store: LocalStore | None = None
         adapter: OpenAIAdapter | None = None
         engine: WorkflowEngine | None = None
@@ -156,20 +163,26 @@ def create_app(
             store is not None
             and active_interpreter is not None
             and active_configuration is not None
+            and not invalid_timeout
         ):
-            engine = WorkflowEngine(
-                store,
-                active_interpreter,
-                active_configuration,
-                parser_config=parser_config,
-                limits=limits,
-                build_limits=build_limits_from_environment(
+            try:
+                build_limits = build_limits_from_environment(
                     env_file=env_file,
                     output_tokens=active_configuration.inference.max_output_tokens,
                     call_timeout_seconds=limits.stage_timeout_seconds,
-                ),
-            )
-            await engine.start()
+                )
+            except InvalidBuildLimit as exc:
+                missing.append(str(exc))
+            else:
+                engine = WorkflowEngine(
+                    store,
+                    active_interpreter,
+                    active_configuration,
+                    parser_config=parser_config,
+                    limits=limits,
+                    build_limits=build_limits,
+                )
+                await engine.start()
         application.state.store = store
         application.state.engine = engine
         application.state.missing_prerequisites = missing

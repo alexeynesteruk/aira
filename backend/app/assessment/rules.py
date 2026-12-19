@@ -1,6 +1,6 @@
 """Three-valued policy aggregation with independent readiness blockers."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from app.evidence import predicate_support_reasons
@@ -43,6 +43,28 @@ def _aggregate(kind: Literal["all", "any"], values: Sequence[LogicalValue]) -> L
         if all(value == LogicalValue.FALSE for value in values)
         else LogicalValue.UNKNOWN
     )
+
+
+def needed_nodes(root_id: str, traces: Mapping[str, NodeTrace]) -> set[str]:
+    """Follow every required edge and only supporting edges of satisfied ORs.
+
+    A shared node remains necessary if any required path still reaches it.
+    """
+    needed: set[str] = set()
+    pending = [root_id]
+    while pending:
+        node_id = pending.pop()
+        if node_id in needed:
+            continue
+        needed.add(node_id)
+        trace = traces.get(node_id)
+        if trace is None:
+            continue
+        if trace.kind == "any" and trace.logical_value == LogicalValue.TRUE:
+            pending.extend(trace.supporting_children)
+        else:
+            pending.extend(trace.children)
+    return needed
 
 
 def evaluate_policy(
@@ -166,8 +188,9 @@ def evaluate_policy(
     elif value == LogicalValue.TRUE:
         outcome = AssessmentOutcome.DOCUMENTED_REQUIREMENTS_SATISFIED
     elif value == LogicalValue.UNKNOWN and any(
-        finding.status in (EvidenceStatus.CONFLICTING, EvidenceStatus.NEEDS_REVIEW)
-        for finding in findings
+        item is not None
+        and item.status in (EvidenceStatus.CONFLICTING, EvidenceStatus.NEEDS_REVIEW)
+        for item in (traces[node_id].finding for node_id in needed_nodes(policy.root_id, traces))
     ):
         outcome = AssessmentOutcome.REVIEW_REQUIRED
     else:

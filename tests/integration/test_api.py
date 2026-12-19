@@ -722,6 +722,24 @@ def test_standalone_build_review_rebuild_and_exact_assessment_pins(tmp_path, mon
         assert run["status"] == "completed"
         assert run["policy_build_id"] == run["requested_policy_build_id"] == identity
         assert run["policy_build_configuration"] == policy["configuration"]
+        for usage in run["usage"]:
+            if usage["phase"] in {"interpreting_policy", "extracting_chart"}:
+                assert usage["attempts"] == usage["input_tokens"] == usage["output_tokens"] == 0
+                assert not usage["provider_request_ids"]
+        annotation = {
+            "kind": "text",
+            "annotation_id": "staff-plan",
+            "field": "plan",
+            "value": "Example",
+            "created_at": "2026-10-18T12:00:00Z",
+        }
+        duplicate = _submit(
+            client,
+            policy_document_id=policy_id,
+            chart_document_id=chart_id,
+            annotations=[annotation, annotation],
+        )
+        assert duplicate.status_code == 422
         new = _build_until_stopped(
             client, client.post(f"/api/builds/{identity}/rebuild").json()["build_id"]
         )
@@ -738,7 +756,21 @@ def test_standalone_build_review_rebuild_and_exact_assessment_pins(tmp_path, mon
             policy_build_id=identity,
         )
         assert rejected.status_code == 422
+        pin = dict(policy_document_id=policy_id, chart_document_id=chart_id)
+        assert _submit(client, **pin, policy_build_id="unknown").status_code == 404
+        alias = _build_until_stopped(
+            client, client.post(f"/api/documents/{policy_id}/builds").json()["build_id"]
+        )
+        assert alias["reused_from_build_id"] == new["build_id"]
+        assert client.post(f"/api/builds/{new['build_id']}/reject").status_code == 200
+        assert _submit(client, **pin, policy_build_id=alias["build_id"]).status_code == 422
         assert client.post("/api/builds/unknown/retry").status_code == 404
+        assert client.post(f"/api/documents/{policy_id}/builds", content=b"{").status_code == 400
+        monkeypatch.setattr(app.state.engine.builds._queue, "full", lambda: True)
+        for path in (f"/api/documents/{policy_id}/builds", f"/api/builds/{identity}/rebuild"):
+            full = client.post(path)
+            assert full.status_code == 429
+            assert full.json()["error"]["retryable"] is True
         assert (
             client.post(f"/api/documents/{policy_id}/builds", json={"unknown": True}).status_code
             == 422

@@ -18,6 +18,7 @@ from starlette.datastructures import UploadFile
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.requests import Request
 
+from app.assessment.builds import BuildQueueFull, BuildUnavailable
 from app.assessment.export import render_markdown
 from app.assessment.workflow import WorkflowAdmissionError
 from app.documents import PdfInputError, inspect_pdf
@@ -426,7 +427,7 @@ async def create_assessment(request: Request) -> Response:
             422,
             ErrorCode.INVALID_REQUEST,
             str(exc),
-            action="Supply the uploaded policy and chart document IDs for their roles.",
+            action="Check each upload’s role and select a usable build for that document.",
         )
     except WorkflowAdmissionError as exc:
         status = 429 if exc.error.code == ErrorCode.QUEUE_FULL else 503
@@ -595,11 +596,34 @@ async def approve_policy_rule_set(request: Request, rule_set_id: str) -> Respons
     )
 
 
+def _build_conflict(request: Request, exc: StorageConflict) -> Response:
+    if isinstance(exc, BuildQueueFull):
+        return _failure(
+            request,
+            429,
+            ErrorCode.QUEUE_FULL,
+            str(exc),
+            action="Wait for active builds to finish and retry.",
+            retryable=True,
+        )
+    if isinstance(exc, BuildUnavailable):
+        return _failure(
+            request,
+            503,
+            ErrorCode.CONFIGURATION_MISSING,
+            str(exc),
+            action="Check the local data directory and restart the service.",
+        )
+    return _failure(request, 409, ErrorCode.STATE_CONFLICT, str(exc))
+
+
 @router.post(
     "/documents/{document_id}/builds",
     status_code=202,
     responses={
         202: {"model": BuildRecord},
+        400: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
         429: {"model": ErrorResponse},
@@ -622,21 +646,18 @@ async def start_document_build(request: Request, document_id: str) -> Response:
         raw = await request.body()
         options = BuildRequest.model_validate_json(raw or b"{}")
         record = await engine.builds.submit(document_id, options)
-    except ValidationError:
+    except ValidationError as exc:
+        if any(item["type"] == "json_invalid" for item in exc.errors()):
+            return _failure(
+                request, 400, ErrorCode.INVALID_REQUEST, "Invalid JSON in build request."
+            )
         return _failure(request, 422, ErrorCode.INVALID_REQUEST, "Invalid document build options.")
     except StorageNotFound:
         return _failure(request, 404, ErrorCode.NOT_FOUND, "Document or parent build not found.")
     except StorageReferenceError as exc:
         return _failure(request, 422, ErrorCode.INVALID_REQUEST, str(exc))
     except StorageConflict as exc:
-        full = "queue is full" in str(exc)
-        return _failure(
-            request,
-            429 if full else 409,
-            ErrorCode.QUEUE_FULL if full else ErrorCode.STATE_CONFLICT,
-            str(exc),
-            retryable=full,
-        )
+        return _build_conflict(request, exc)
     return _json(record, 202, headers={"Location": f"/api/builds/{record.build_id}"})
 
 
@@ -666,7 +687,14 @@ async def get_document_build(request: Request, build_id: str) -> Response:
 
 @router.post(
     "/builds/{build_id}/{action}",
-    responses={200: {"model": BuildRecord}, 202: {"model": BuildRecord}},
+    responses={
+        200: {"model": BuildRecord},
+        202: {"model": BuildRecord},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
 )
 async def act_on_document_build(request: Request, build_id: str, action: str) -> Response:
     engine = request.app.state.engine
@@ -684,7 +712,7 @@ async def act_on_document_build(request: Request, build_id: str, action: str) ->
     except StorageNotFound:
         return _failure(request, 404, ErrorCode.NOT_FOUND, "Document build not found.")
     except StorageConflict as exc:
-        return _failure(request, 409, ErrorCode.STATE_CONFLICT, str(exc))
+        return _build_conflict(request, exc)
     return _json(record, 202, headers={"Location": f"/api/builds/{record.build_id}"})
 
 

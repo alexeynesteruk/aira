@@ -288,6 +288,29 @@ def test_source_must_support_an_exact_unambiguous_number(
     assert reason in check.reasons
 
 
+@pytest.mark.parametrize(
+    ("block", "quote"),
+    [
+        ("Right vein diameter is 3.0 mm/s.", "Right vein diameter is 3.0 mm"),
+        ("Right vein diameter is 3.0 mm Hg.", "Right vein diameter is 3.0 mm"),
+        ("13.0 mm right vein diameter.", "3.0 mm right vein diameter."),
+        ("-3.0 mm right vein diameter.", "3.0 mm right vein diameter."),
+    ],
+)
+def test_clipping_a_numeric_quote_cannot_change_a_number_or_unit(block, quote):
+    resolver, criterion, fact = numeric_case(block)
+    clipped = changed(fact, sources=(resolver.resolve(citation("chart", quote)),))
+    check = check_predicate(criterion, clipped, resolver)
+    assert check.logical_value == LogicalValue.UNKNOWN
+    assert "unverified_or_ambiguous_numeric_value" in check.reasons
+
+
+def test_policy_threshold_must_be_a_complete_number_in_the_original_block():
+    resolver, criterion, fact = numeric_case(policy_text="Minimum 13.0 mm.")
+    clipped = changed(criterion, sources=(resolver.resolve(citation("policy", "3.0 mm")),))
+    assert "unverified_policy_threshold" in check_predicate(clipped, fact, resolver).reasons
+
+
 def test_units_context_and_policy_threshold_cannot_come_only_from_model_fields() -> None:
     resolver, criterion, fact = numeric_case()
     assert (

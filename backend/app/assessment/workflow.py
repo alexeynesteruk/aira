@@ -48,6 +48,7 @@ from app.schemas import (
     Policy,
     PolicyScopeField,
     RequestContext,
+    RequestField,
     ReviewIssue,
     RunPhase,
     RunProgress,
@@ -60,6 +61,7 @@ from app.schemas import (
 from app.schemas.builds import BuildRecord
 from app.storage import (
     LocalStore,
+    StorageConflict,
     StorageError,
     StorageReferenceError,
     assessment_fingerprint,
@@ -83,7 +85,7 @@ from .stages import (
 )
 
 _ACTIVE = frozenset({RunStatus.QUEUED, RunStatus.RUNNING})
-_VALIDATION_VERSION = "workflow-domain-v2-builds"
+_VALIDATION_VERSION = "workflow-domain-v3-scope-and-evidence"
 
 
 class WorkflowAdmissionError(Exception):
@@ -128,6 +130,39 @@ class ScopeArtifact(StrictModel):
     request: RequestContext
     applicability: ApplicabilityResult
     policy_path_id: str | None = None
+
+
+def _check_request_scope(scope: ScopeArtifact, policy: Policy) -> ScopeArtifact:
+    """An applicable interpretation cannot override known request or date blockers."""
+    request = scope.request
+    fields = list(request.unresolved_fields)
+    reasons: list[str] = []
+    if fields:
+        reasons.append("Confirm the unresolved request details before assessing this policy.")
+    service = request.service_date
+    if service is None and (policy.effective_from or policy.effective_to):
+        fields.append(RequestField.SERVICE_DATE)
+        reasons.append("Enter the proposed service date to check the policy's effective period.")
+    elif service and (
+        (policy.effective_from and service < policy.effective_from)
+        or (policy.effective_to and service > policy.effective_to)
+    ):
+        fields.append(RequestField.SERVICE_DATE)
+        reasons.append(
+            f"The service date {service} falls outside the stated policy period "
+            f"({policy.effective_from or 'start unspecified'} to "
+            f"{policy.effective_to or 'end unspecified'}). "
+            "Correct the date or select the guideline for that service date."
+        )
+    if not fields:
+        return scope
+    applicability = ApplicabilityResult(
+        status=ApplicabilityStatus.UNRESOLVED,
+        rationale=" ".join(reasons),
+        sources=scope.applicability.sources,
+        unresolved_fields=tuple(dict.fromkeys(fields)),
+    )
+    return scope.model_copy(update={"applicability": applicability})
 
 
 class EvidenceArtifact(StrictModel):
@@ -268,12 +303,13 @@ class WorkflowEngine:
                 (request.chart_build_id, chart),
             ):
                 if build_id is not None:
-                    build = self.store.get_build(build_id)
-                    if (
-                        build.document_id != document.document_id
-                        or build.status != "completed"
-                        or build.review_status == "rejected"
-                    ):
+                    try:
+                        build = self.store.require_usable_build(build_id)
+                    except StorageConflict as exc:
+                        raise StorageReferenceError(
+                            "Select a completed build with no rejected source or rebuild it."
+                        ) from exc
+                    if build.document_id != document.document_id:
                         raise StorageReferenceError(
                             "Selected build is unavailable for this document"
                         )
@@ -579,7 +615,10 @@ class WorkflowEngine:
         self._update(
             run_id, policy_build_id=build.build_id, policy_build_configuration=build.configuration
         )
-        self._build_usage(run_id, phase, build)
+        if run.policy_build_id:
+            self._cache_usage(run_id, phase)
+        else:
+            self._build_usage(run_id, phase, build)
         saved = self.store.put_validated_artifact(
             run_id,
             phase,
@@ -612,7 +651,10 @@ class WorkflowEngine:
         self._update(
             run_id, chart_build_id=build.build_id, chart_build_configuration=build.configuration
         )
-        self._build_usage(run_id, phase, build)
+        if run.chart_build_id:
+            self._cache_usage(run_id, phase)
+        else:
+            self._build_usage(run_id, phase, build)
         saved = self.store.put_validated_artifact(
             run_id,
             phase,
@@ -724,6 +766,8 @@ class WorkflowEngine:
                             )
                         }
                     )
+                if scope.applicability.status == ApplicabilityStatus.APPLICABLE:
+                    scope = _check_request_scope(scope, policy)
                 self._validate_sources(resolver, scope)
                 saved_scope = self.store.put_validated_artifact(
                     run_id,

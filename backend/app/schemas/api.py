@@ -24,6 +24,10 @@ class CreateAssessmentRequest(VersionedModel):
     def distinct_inputs(self) -> Self:
         if self.policy_document_id == self.chart_document_id:
             raise ValueError("policy and chart must use distinct role-scoped document IDs")
+        if len({item.field for item in self.annotations}) != len(self.annotations):
+            raise ValueError("submit one selected annotation per metadata field")
+        if len({item.annotation_id for item in self.annotations}) != len(self.annotations):
+            raise ValueError("annotation identifiers must be unique")
         return self
 
 

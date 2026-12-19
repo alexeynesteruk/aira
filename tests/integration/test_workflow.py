@@ -10,6 +10,8 @@ nothing about live-model accuracy.
 
 import asyncio
 import sqlite3
+from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -109,6 +111,45 @@ async def test_supplied_pair_completes_as_mismatch_under_default_limits(
         RunPhase.CHECKING_APPLICABILITY,
     )
     assert len(store.list_policy_rule_sets()) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("service_day", [None, 1, 2, 8, 9])
+async def test_applicable_scope_must_respect_explicit_effective_period(store, service_day):
+    class DatedInterpreter(ControlledInterpreter):
+        async def policy(self, inputs):
+            result = await super().policy(inputs)
+            return replace(
+                result,
+                policy=result.policy.model_copy(
+                    update={
+                        "effective_from": date(2026, 3, 2),
+                        "effective_to": date(2026, 3, 8),
+                        "revision_date": date(2026, 3, 7),
+                    }
+                ),
+            )
+
+        async def scope(self, inputs):
+            scope = await super().scope(inputs)
+            service = date(2026, 3, service_day) if service_day else None
+            return replace(
+                scope, request=scope.request.model_copy(update={"service_date": service})
+            )
+
+    interpreter = DatedInterpreter(scope_status=ApplicabilityStatus.APPLICABLE)
+    engine = await started(store, interpreter)
+    try:
+        run = await engine.wait((await engine.submit(submission())).run_id)
+        if service_day in {2, 8}:
+            assert run.status == RunStatus.COMPLETED
+            assert interpreter.calls["evidence"] == 1
+        else:
+            assert run.status == RunStatus.NEEDS_INPUT
+            assert run.applicability.unresolved_fields == (RequestField.SERVICE_DATE,)
+            assert interpreter.calls["evidence"] == 0
+    finally:
+        await engine.close()
 
 
 @pytest.mark.anyio

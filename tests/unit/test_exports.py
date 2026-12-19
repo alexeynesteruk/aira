@@ -166,6 +166,27 @@ def test_markdown_reports_satisfied_path_and_unused_alternatives():
     assert "(evaluated: unknown)" in markdown
 
 
+def test_markdown_explains_a_stored_review_blocker():
+    data = export("completed_run.json").model_dump(mode="json")
+    result = data["run"]["result"]
+    result["outcome"] = "review_required"
+    result["evaluation"] = {
+        "root_id": result["policy"]["root_id"],
+        "logical_value": result["logical_value"],
+        "outcome": result["outcome"],
+        "blockers": [
+            {
+                "code": "unsupported_policy_unit",
+                "reference_id": "criterion-1",
+                "message": "Confirm the intended unit.",
+            }
+        ],
+    }
+    markdown = render_markdown(AssessmentExport.model_validate_json(json.dumps(data)))
+    assert "## Readiness blockers" in markdown
+    assert "(criterion-1): Confirm the intended unit." in markdown
+
+
 def test_markdown_keeps_existing_rendering_without_an_evaluation():
     item = export("completed_run.json")
     markdown = render_markdown(item)

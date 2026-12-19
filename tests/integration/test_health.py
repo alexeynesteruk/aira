@@ -2,6 +2,7 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
@@ -56,6 +57,22 @@ def test_unconfigured_application_never_reports_ready(monkeypatch, tmp_path):
             assert body["provider"]["status"] == "unverified"
             assert any("OPENAI_API_KEY" in item for item in body["missing_prerequisites"])
         assert client.post("/api/assessments", json={}).status_code == 422
+
+
+@pytest.mark.parametrize("name", ["AIRA_WORKFLOW_STAGE_TIMEOUT_SECONDS", "AIRA_BUILD_MAX_CALLS"])
+def test_invalid_limits_leave_liveness_available_without_accepting_jobs(
+    tmp_path, monkeypatch, name
+):
+    monkeypatch.setenv(name, "invalid-private-value")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("AIRA_MODEL", "fixture-model")
+    with TestClient(create_app(data_dir=tmp_path, env_file=tmp_path / "missing")) as client:
+        assert client.get("/health/live").status_code == 200
+        response = client.get("/health/ready")
+        assert response.status_code == 503
+        assert name in response.text
+        assert "invalid-private-value" not in response.text
+        assert client.post("/api/documents/any/builds").status_code == 503
 
 
 def test_built_ui_and_health_share_one_origin(monkeypatch, tmp_path: Path):

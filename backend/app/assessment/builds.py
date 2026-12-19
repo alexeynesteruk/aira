@@ -130,6 +130,14 @@ def _error(
     return OperationalError(code=code, message=message, action=action, retryable=retryable)
 
 
+class BuildQueueFull(StorageConflict):
+    """No pending capacity for another document."""
+
+
+class BuildUnavailable(StorageConflict):
+    """The local worker cannot accept new jobs."""
+
+
 class DocumentBuildService:
     """One local worker coalesces matching active work; restart requires explicit retry."""
 
@@ -223,7 +231,7 @@ class DocumentBuildService:
         request = request or BuildRequest()
         async with self._admission:
             if self._worker is None or self._worker.done() or self.fatal_error:
-                raise StorageConflict("Document build execution is unavailable")
+                raise BuildUnavailable("Document build execution is unavailable")
             document = self.store.get_document(document_id)
             parent = (
                 self.store.get_build(request.parent_build_id) if request.parent_build_id else None
@@ -242,9 +250,16 @@ class DocumentBuildService:
             # Same upload requests share a tracked job, not duplicate inference.
             active_key = key + ":" + document_id
             if active_key in self._active:
-                return self.store.get_build(self._active[active_key])
+                active = self.store.get_build(self._active[active_key])
+                if request.parent_build_id != active.parent_build_id or request.rebuild != (
+                    active.generation_id == active.build_id
+                ):
+                    raise StorageConflict(
+                        "Another preparation is active for this upload. Wait and retry."
+                    )
+                return active
             if self._queue.full():
-                raise StorageConflict("The document build queue is full; wait and retry")
+                raise BuildQueueFull("The document build queue is full. Wait and retry.")
             now = datetime.now(UTC)
             identity = "build-" + uuid4().hex
             record = BuildRecord(
@@ -289,7 +304,9 @@ class DocumentBuildService:
             return record
         worker_stopped = self._worker is None or self._worker.done() or self.fatal_error is not None
         idle_for = (datetime.now(UTC) - record.updated_at).total_seconds()
-        stalled = idle_for > self.limits.call_timeout_seconds + 30
+        # A queued job may wait behind a full long-document build. Its own
+        # execution deadlines only begin when the worker starts processing it.
+        stalled = record.status == "running" and idle_for > self.limits.call_timeout_seconds + 30
         if not worker_stopped and not stalled:
             return record
         message = (
@@ -330,9 +347,26 @@ class DocumentBuildService:
             if result.status != "completed" or result.review_status == "rejected":
                 raise StorageConflict("The selected build is unavailable or rejected")
             return result
-        result = await self.wait(
-            (await self.submit(document.document_id)).build_id, on_progress=on_progress
-        )
+        try:
+            accepted = await self.submit(document.document_id)
+        except StorageConflict as exc:
+            code = (
+                ErrorCode.QUEUE_FULL
+                if isinstance(exc, BuildQueueFull)
+                else ErrorCode.STATE_CONFLICT
+            )
+            unavailable = isinstance(exc, BuildUnavailable)
+            raise InterpretationFailure(
+                _error(
+                    ErrorCode.CONFIGURATION_MISSING if unavailable else code,
+                    str(exc),
+                    "Restart the service."
+                    if unavailable
+                    else "Wait for active builds to finish and retry.",
+                    retryable=not unavailable,
+                )
+            ) from exc
+        result = await self.wait(accepted.build_id, on_progress=on_progress)
         if result.status != "completed":
             raise InterpretationFailure(
                 result.error
@@ -362,7 +396,8 @@ class DocumentBuildService:
         while True:
             identity = await self._queue.get()
             try:
-                await self._execute(identity)
+                if self.store.get_build(identity).status == "queued":
+                    await self._execute(identity)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -693,8 +728,8 @@ class DocumentBuildService:
                 {"controlled_document_sha256": inputs.document.sha256},
                 Policy,
                 policy_call,
+                CitationResolver((inputs.document,), (inputs.extraction,)).validate_policy,
             )
-            CitationResolver((inputs.document,), (inputs.extraction,)).validate_policy(policy)
             plans = plan_sections(inputs.extraction, self.limits)
             coverage = tuple(
                 CoverageEntry(
@@ -862,11 +897,19 @@ class DocumentBuildService:
                         return ModelStep(interpreted.chart, interpreted.usage)
 
                     packet = json.loads(render_document_input(inputs))
-                    chart = await self._step(record, "chart", packet, ChartData, chart_call)
                     resolver = CitationResolver((document,), (extraction,))
-                    for fact in chart.facts:
-                        for source in fact.sources:
-                            resolver.validate(source)
+
+                    def validate_chart(value: ChartData) -> None:
+                        if (value.document_id, value.document_sha256) != (
+                            document.document_id,
+                            document.sha256,
+                        ):
+                            raise ValueError("Chart extraction belongs to a different upload")
+                        resolver.validate_facts(value.facts)
+
+                    chart = await self._step(
+                        record, "chart", packet, ChartData, chart_call, validate_chart
+                    )
                     self._update(
                         identity,
                         status="completed",

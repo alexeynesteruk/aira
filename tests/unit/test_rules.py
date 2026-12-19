@@ -11,6 +11,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from app.assessment import evaluate_policy
+from app.assessment.export import not_needed_nodes
 from app.evidence import CitationResolver, EvidenceValidationError, validate_findings
 from app.schemas import (
     AllNode,
@@ -39,6 +40,7 @@ from app.schemas import (
     PageInventory,
     PageQuality,
     Policy,
+    PolicyPath,
     PolicySection,
     ReviewIssue,
     SourceSpan,
@@ -183,6 +185,34 @@ def test_true_or_unknown_has_a_supporting_path_without_filling_unused_branch() -
     assert result.traces[0].supporting_children == ("a_node",)
     assert result.traces[2].finding == findings[1]
     assert result.traces[0].unresolved_reasons == ("b_missing",)
+
+
+def test_shared_requirement_remains_needed_outside_a_satisfied_alternative() -> None:
+    base = policy("any")
+    root = AllNode(node_id="both", children=("root", "b_node"), sources=(span(),))
+    current = changed(base, nodes=(*base.nodes, root), root_id="both")
+    findings = (finding("a", EvidenceStatus.MET), finding("b", EvidenceStatus.MISSING))
+    result = evaluate_policy(current, findings, applicable())
+    assert result.logical_value == LogicalValue.UNKNOWN
+    assert not_needed_nodes(result) == set()
+
+
+def test_unused_conflict_does_not_hide_a_separate_documentation_gap() -> None:
+    base = policy("any")
+    third = changed(base.criteria[0], criterion_id="c")
+    leaf = CriterionNode(node_id="c_node", criterion_id="c", sources=(span(),))
+    root = AllNode(node_id="both", children=("root", "c_node"), sources=(span(),))
+    current = changed(
+        base, nodes=(*base.nodes, leaf, root), criteria=(*base.criteria, third), root_id="both"
+    )
+    findings = (
+        finding("a", EvidenceStatus.MET),
+        finding("b", EvidenceStatus.CONFLICTING),
+        finding("c", EvidenceStatus.MISSING),
+    )
+    result = evaluate_policy(current, findings, applicable())
+    assert result.outcome == AssessmentOutcome.DOCUMENTATION_GAPS_OR_CONTRARY_EVIDENCE
+    assert not_needed_nodes(result) == {"b_node"}
 
 
 def test_changing_and_to_or_changes_the_known_counterexample() -> None:
@@ -469,6 +499,16 @@ def numeric_finding_case(value: float = 2.7) -> tuple[CitationResolver, Policy, 
     return resolver, current, fact, candidate
 
 
+def test_path_citations_are_checked_against_the_selected_extraction() -> None:
+    resolver, current, _, _ = numeric_finding_case()
+    source = changed(current.criteria[0].sources[0], extraction_id="other-revision")
+    path = PolicyPath(
+        path_id="path", title="Path", scope="Scope", root_id="root", sources=(source,)
+    )
+    with pytest.raises(ValueError, match="extraction revision"):
+        resolver.validate_policy(changed(current, paths=(path,)))
+
+
 def test_validated_finding_corrects_a_wrong_model_numeric_comparison() -> None:
     resolver, current, fact, candidate = numeric_finding_case()
     result = validate_findings(current, (fact,), (candidate,), resolver)[0]
@@ -538,6 +578,12 @@ def test_two_source_supported_opposing_measurements_remain_conflicting() -> None
             ),
         ),
     )
+    # A one-way conflict link on the omitted measurement still implicates the cited fact.
+    linked = changed(second, conflicting_fact_ids=(first.fact_id,))
+    reviewed = validate_findings(current, (first, linked), (candidate,), resolver)[0]
+    assert reviewed.status == EvidenceStatus.NEEDS_REVIEW
+    assert "fact_conflict_unresolved" in reviewed.unresolved_reasons
+    assert {ref.fact_id for ref in reviewed.evidence} == {first.fact_id, second.fact_id}
     both = changed(
         candidate,
         evidence=(
