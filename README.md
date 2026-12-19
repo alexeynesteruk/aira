@@ -31,13 +31,13 @@ Prerequisites: uv and Node 24/npm. No OpenAI key is needed to boot the applicati
 1. `cp .env.example .env` and set `OPENAI_API_KEY` and `AIRA_MODEL` (server-side only — the key never reaches the browser).
 2. `./scripts/launch.sh` — installs locked dependencies, builds the UI, and serves everything at http://localhost:8000.
 3. Optionally verify model access once: `uv run --project backend python -m app.llm.preflight` — it writes the verification record into the data directory, so readiness reports it. To list accessible models from an OpenAI-compatible endpoint without billable calls, run `uv run --project backend python -m app.llm.preflight --list-models`.
-4. Upload a policy and use **Prepare document** to build its reusable rule set without a chart. Inspect coverage, extraction steps, issues, and saved versions. Prepare a chart independently, or let **Start assessment** prepare both automatically. Select saved versions, fill optional request metadata, and assess. Results retain their exact build IDs and export JSON or Markdown.
+4. Upload a policy and use **Prepare document** to build its reusable rule set without a chart. Inspect coverage, extraction steps, issues, and saved versions. Prepare a chart independently, or let **Start assessment** prepare both automatically. Open **Policy requirements** or **Sourced chart facts** to inspect individual citations. Select saved versions, fill optional request metadata, and assess. If a status request fails, retry the status check to reconnect to the same job. Results retain their exact build IDs and export JSON or Markdown.
 
 Synthetic fictional PDFs for development cases live in [examples/synthetic](examples/synthetic/README.md).
 
 Application data persists under `data/app` (overridable with `AIRA_DATA_DIR`). Intake accepts native-text PDFs up to 10 MiB / 250 pages and 2,000,000 extracted characters; each call/build also has explicit budgets. Controlled tests complete 100/200-page fictional guidelines; this does not establish live model quality on arbitrary documents. Image-only pages fail explicitly by default. OCR is an opt-in parser configuration requiring Tesseract. Password-protected, unsupported annotated, rotated, or fillable-form inputs fail rather than silently lose content. On first run without credentials the UI explains the missing configuration and stays usable for uploads. Readiness never claims verified model access until preflight has recorded it.
 
-To exercise the review journeys without credentials, `npm --prefix frontend run build` then `make browser-test` starts the local app plus a labeled fixture server and replays the saved staff journeys, including independent preparation and recovery.
+Run `make browser-test` to build the UI and replay the saved staff journeys without credentials. With ports 8000 and 8001 free, Playwright starts an unconfigured app and a labeled fixture server in separate temporary data directories. A local server already running on port 8000 can still serve the read-only shell checks.
 
 ## Model experiment
 
