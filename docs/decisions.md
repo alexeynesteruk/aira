@@ -23,7 +23,7 @@ Model output is an untrusted candidate. Citation resolution, graph validation, b
 - Owner: [architecture](architecture.md), [contracts](contracts.md) · Status: Accepted.
 
 **AD-04 · One local process and store**
-FastAPI serves the API and the built React UI from one origin; one bounded asyncio worker (4 pending); SQLite plus content-addressed files in a local data directory. No queue service, cloud, retrieval, or agent framework.
+FastAPI serves the API and the built React UI from one origin; separate bounded build and assessment workers (four pending jobs each by default); SQLite plus content-addressed files in a local data directory. No queue service, cloud, retrieval, or agent framework.
 - Why: the one-command local reviewer workflow and the smallest deployable footprint.
 - Consequences: single-reviewer scale only; horizontal scaling is a documented extension, not built.
 - Owner: [architecture](architecture.md), [TRD](requirements/technical-requirements.md) · Status: Accepted.
@@ -65,10 +65,11 @@ Python 3.13 / FastAPI / strict frozen Pydantic v2 (schema 0.1.0); React/TypeScri
 - Why: deterministic contract, typed boundary, reproducible builds and checks.
 - Status: Accepted.
 
-**TD-02 · PDF boundary: native text only**
-pdfplumber layout blocks, ruled tables, and geometry; a complete-input gate. Conservative rejection set: raster images (even decorative), annotations other than plain links, rotation, forms, vector-only pages. No OCR in the MVP. October 19 WP-19 limits: 10 MiB / 250 pages / 50k characters per page / 2M per document, with separate call/build guardrails. OCR remains opt-in; default scan rejection is retained.
-- Why: every cited excerpt must map to exact native-text spans; OCR output would break quote resolution.
-- Consequences: scans are rejected with an action, not partially processed.
+**TD-02 · Native text by default**
+
+The parser uses pdfplumber layout blocks, ruled tables and geometry. Defaults allow 10 MiB, 250 pages, 50,000 characters per page and two million per document. Reject raster images, unsupported annotations, rotation, forms and vector-only pages when they prevent complete processing. Image-only OCR requires explicit parser configuration and Tesseract. The reviewer launcher leaves it disabled.
+
+Every cited excerpt must resolve against the preserved extraction. Keep unusable pages visible and explain how to supply a usable document.
 - Owner: [feature 04](features/04-pdf-ingestion-extraction.md), [results/pdf-extraction](results/pdf-extraction.md) · Status: Accepted.
 
 **TD-03 · Transport**
@@ -92,7 +93,7 @@ Guideline and chart model inputs contain only that document. Assessment inputs c
 - Status: Accepted.
 
 **TD-07 · Policy representation**
-Flat `all/any/criterion` nodes with a root for each evaluated path, structurally validated. The existing one-root policy contract needs a versioned WP-19 amendment for whole-guideline procedure scope; never invent an unguarded global AND/OR across unrelated procedures. Predicates are narrative (model judgment), numeric (gt/gte/lt/lte/eq, literal units, no conversion), or date (explicit ISO boundary, labelled roles). Unsupported semantics become blocking review issues.
+Flat `all/any/criterion` nodes with a root for each evaluated path, structurally validated. `Policy.paths` preserves procedure scope. Select one applicable path before evaluating evidence. Predicates are narrative (model judgment), numeric (gt/gte/lt/lte/eq, literal units, no conversion), or date (explicit ISO boundary, labelled roles). Unsupported semantics become blocking review issues.
 - Why: a validated intermediate form the evaluator can check deterministically.
 - Status: Accepted.
 
@@ -119,8 +120,8 @@ React SPA with `?run=` URL state and 1 s polling; renders persisted results only
 **AD-10 · Independent long-document compilation and reuse**
 Build whole-guideline rules and chart facts in independent document-only flows. Long guidelines use structural planning, contextual section extraction, explicit reference/exception reconciliation, coverage auditing, and deterministic compilation. Save intermediates and immutable versioned results; assessment consumes exact saved artifacts. Preserve source-defined scope across procedures. Human approval is separate from technical reuse.
 - Why: distant definitions/exceptions and output budgets make a single prompt or serial full-graph rewrite insufficient evidence of completeness. New patients must not rebuild the guideline.
-- Owner: [BR-013/TR-019](requirements/technical-requirements.md#tr-019-long-document-rule-set-compilation), [WP-19 plan](plans/long-document-rule-compilation.md). Status: Accepted design, implementation pending.
+- Owner: [BR-013/TR-019](requirements/technical-requirements.md#tr-019-long-document-rule-set-compilation), [WP-19 plan](plans/long-document-rule-compilation.md). The [runtime](results/wp19-implementation.md) passed controlled checks. Live semantic and reviewer acceptance remain open.
 
 **AD-11 · Direct OpenAI is a required reviewer path**
-Accept a backend OpenAI API key and explicit model. Every model operation follows the chosen endpoint/transport, including repair, audit, and preflight. Direct OpenAI needs no proxy. An OpenAI-compatible `/v1` base URL is optional and must be set in the env file; a shell-only gateway is not a silent fallback.
+Accept a backend OpenAI API key and explicit model. Every model operation follows the chosen endpoint/transport, including repair, audit, and preflight. Direct OpenAI needs no proxy. The [provider guide](model-provider.md#reviewer-configuration) covers explicit compatible endpoints and shell settings.
 - Owner: [model provider contract](model-provider.md). Status: Accepted design; end-to-end live verification pending.

@@ -65,4 +65,4 @@ Completion depends on WP-03/WP-04/WP-05/WP-06/WP-10/WP-15 and integration with W
 
 Use the [research log](../research/long-document-rule-extraction.md) for observed source claims and the [implementation plan](../plans/long-document-rule-compilation.md) for contracts, execution, failure semantics, and verification. Do not treat the page-fold prototype or planning documents as proof of completion.
 
-The [specification/check record](../results/wp19-specification.md) records documentation delivery and current baseline failures. Current runtime/check evidence is in the [October 19 implementation record](../results/wp19-implementation.md).
+The [specification/check record](../results/wp19-specification.md) records documentation delivery and pre-implementation baseline failures. Current runtime/check evidence is in the [October 19 implementation record](../results/wp19-implementation.md).

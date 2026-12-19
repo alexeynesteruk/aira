@@ -1,8 +1,8 @@
 # How Aira works
 
-A briefing for a demo and a team discussion. Written 19 October 2026 from the running application, the committed design, and one completed live run of the supplied pair. Older notes in `docs/design-note.md` and `docs/decisions.md` still say live inference is blocked by quota. That is out of date. This file is the current picture.
+The October 19, 2026 walkthrough below describes a completed run through an OpenAI-compatible endpoint. The [direct OpenAI probe](results/model-feasibility.md) separately hit a quota limit. The [December 19 review](work-breakdown.md#december-19-2026-review-and-regression-checks) checked the updated workflow locally without making model calls.
 
-The demo to open is [run-87d41efd30084df3a74abcbba81bac76](http://127.0.0.1:8000/?run=run-87d41efd30084df3a74abcbba81bac76). The saved guideline is [build-66e66663eddf4e3e8e612842439f4f87](http://127.0.0.1:8000/?build=build-66e66663eddf4e3e8e612842439f4f87).
+These links require the original local data directory. The sample assessment is [run-87d41efd30084df3a74abcbba81bac76](http://127.0.0.1:8000/?run=run-87d41efd30084df3a74abcbba81bac76). The saved guideline is [build-66e66663eddf4e3e8e612842439f4f87](http://127.0.0.1:8000/?build=build-66e66663eddf4e3e8e612842439f4f87).
 
 ## What the product is
 
@@ -10,7 +10,7 @@ Aira is a local workspace for clinic staff who are about to submit a prior-autho
 
 If the guideline applies, it maps chart facts onto the requirements and produces a documentation-readiness checklist. Every kept claim points at an exact passage on a page. The checklist never says the payer approved or denied the request. Staff still make the submission decision.
 
-The supplied sample pair is the wrong match on purpose. The chart asks for a single-chamber pacemaker (CPT 33207). The guideline is the 14-page BCBS Florida medical policy for varicose-vein treatment. The correct terminal result is **Policy does not apply to this request**. Necessity is not evaluated. That is the run above.
+The supplied sample pair demonstrates a policy mismatch. The chart asks for a single-chamber pacemaker (CPT 33207). The guideline is the 14-page BCBS Florida medical policy for varicose-vein treatment. The correct terminal result is **Policy does not apply to this request**. Necessity is not evaluated. That is the run above.
 
 Nothing in the production code hard-codes that patient, that CPT code, or that vein policy. A different upload drives a different result. The pair appears in examples and tests so the mismatch behavior can be checked. It is not a special case in the engine.
 
@@ -21,8 +21,8 @@ One FastAPI process serves the React application and the HTTP API on `http://127
 A staff member:
 
 1. Uploads the guideline PDF and the chart PDF. The originals are stored by SHA-256. Identical bytes are one blob. A second upload of the same file still gets a new document id, because lineage is per upload.
-2. Starts an assessment. Optional request fields (procedure, code, payer, plan, dates, laterality) can be filled by staff. If they are left empty, the model proposes them and the code keeps only the ones that have their own chart citations.
-3. Watches progress. Document extraction is fast and has a page count. Model calls do not. The screen stays on one sentence until that call returns, because the adapter does not stream tokens into the progress record.
+2. Optionally prepares either document, opens cited requirements or chart facts and chooses saved versions. The assessment can also prepare both automatically. Optional request fields (procedure, code, payer, plan, dates, laterality) can be filled by staff. If they are left empty, the model proposes them and the code keeps only the ones that have their own chart citations.
+3. Watches progress. If a status check fails, staff can reconnect to the same job. Document extraction is fast and has a page count. Model calls do not. The screen stays on one sentence until that call returns, because the adapter does not stream tokens into the progress record.
 4. Lands on a terminal state. `completed` means processing finished with a valid outcome. It does not mean the request is ready to submit. `needs_input` means staff must confirm a field. `failed` means a processing error. Those three are different, and a processing error is never displayed as "the chart is missing this fact."
 
 On the completed mismatch screen the banner is **Policy does not apply to this request**, with the rationale and source chips. The 65 requirements live on the policy build, not inside the assessment result. A mismatch result has no findings and no necessity aggregate.
@@ -77,13 +77,13 @@ Tests that drive the UI without a model use a fixture interpreter in `tests/`. T
 
 ## Infrastructure
 
-There is no queue, no cloud store, no retrieval index, and no agent framework.
+Builds and assessments use bounded in-process queues. SQLite and local files hold the durable results.
 
-**Process.** `./scripts/launch.sh`, or `uvicorn app.main:app` from the repository root so `Path(".env")` resolves. The working directory matters. The lifespan opens SQLite, loads provider settings, and starts one workflow engine. On startup, runs that were still `queued` or `running` are marked `interrupted`. They are not silently resumed.
+**Process.** `./scripts/launch.sh`, or `make dev-api` from the repository root so `Path(".env")` resolves. The working directory matters. The lifespan opens SQLite, loads provider settings, and starts one workflow engine. On startup, runs that were still `queued` or `running` are marked `interrupted`. They are not silently resumed.
 
 **Data.** Default directory `data/app`, overridable with `AIRA_DATA_DIR` in the process environment, not in the env file. `aira.sqlite3` holds documents, extractions, builds, checkpoints, runs, and artifacts. Payloads live as immutable files under `objects/`, named by SHA-256. A row is published only after its file exists. Original PDFs stay. Deleting extractions, builds, and checkpoints forces a real re-read. Deleting only the run rows does not, because a completed build is reused by document hash plus configuration.
 
-**Model path used for the demo.** The backend talks to an OpenAI-compatible API. The local setup is a LiteLLM proxy on `127.0.0.1:4000` with `AIRA_LLM_BACKEND=litellm` and `AIRA_LLM_TRANSPORT=chat_completions`. The configured model is `gemini-3.8-flash-high`. The key and the upstream URL stay in `.env`, which is gitignored. Readiness (`/health/ready`) checks that the store opened and the configuration parsed. It does not call the model. A separate preflight command does.
+**Model path used for the demo.** The backend talks to an OpenAI-compatible API. The recorded setup used a LiteLLM proxy on `127.0.0.1:4000` with `AIRA_LLM_BACKEND=litellm` and `AIRA_LLM_TRANSPORT=chat_completions`. The recorded model was `gemini-3.8-flash-high`. The key and the upstream URL stay in `.env`, which is gitignored. Readiness (`/health/ready`) checks that the store opened and the configuration parsed. It does not call the model. A separate preflight command does.
 
 **Direct OpenAI is still a supported path.** Leave `OPENAI_BASE_URL` unset, set `OPENAI_API_KEY` and `AIRA_MODEL`, and the adapter uses `https://api.openai.com/v1` with the Responses API. A base URL that exists only in the shell is ignored for that direct path. An `OPENAI_BASE_URL` written in `.env` selects the compatible endpoint and chat completions. `AIRA_LLM_BACKEND=litellm` is the explicit proxy mode. There is no silent fallback from one provider to another.
 
@@ -119,11 +119,11 @@ Failed sections are not checkpointed. A linked retry keeps the sections that sav
 
 ## How a chart becomes facts
 
-One model call, under the same 60,000-byte input budget. A larger chart is rejected. It is not truncated and it is not retrieved in pieces. Roughly 25 to 30 dense pages fit. The sample chart is 7 pages.
+One chart request fits within a conservative 60,000-unit budget that counts input bytes and reserved output tokens. A larger chart is rejected. It is not truncated and it is not retrieved in pieces. Roughly 25 to 30 dense pages fit. The sample chart is 7 pages.
 
 Facts need their own citations. A fact whose quotes do not resolve is not invented from the guideline. Unreadable dates stay on the fact as a staff note. They are not rewritten into ISO dates. The fresh chart build kept **51 facts** and **38 notes**. Most notes say a date was not `YYYY-MM-DD`. A few record contradictions the model saw in the chart.
 
-In the local working tree, a chart citation whose block id is not on that page is tried once more as the same quote on the same page. A unique match keeps the real block. A missing or repeated quote drops that fact. Policy compilation does not do this. An unknown block id on a rule still fails that section. Blank anatomical target, laterality, and unit strings are stored as absent rather than failing the chart. That recovery is local only. `origin/main` still fails the chart build on those cases.
+A chart citation whose block id is not on that page is tried once more as the same quote on the same page. A unique match keeps the real block. A missing or repeated quote drops that fact. Policy compilation does not do this. An unknown block id on a rule still fails that section. Blank anatomical target, laterality, and unit strings are stored as absent rather than failing the chart.
 
 ## Applicability, evidence, and evaluation
 
@@ -132,7 +132,7 @@ The applicability packet sends paths and criterion wording. It does not send the
 The model returns a status of applicable, mismatch, or unresolved, plus quotes. Code then:
 
 - Drops a request field that has no field-level chart citation. Scope quotes are not copied onto it.
-- Turns an applicable judgment into unresolved when a kept field was dropped or a date is not a real `YYYY-MM-DD`.
+- Requests clarification for unresolved fields on an otherwise applicable request. A stated effective start or end requires a service date within the inclusive bounds.
 - Leaves a **cited mismatch** as a mismatch when the date, payer, or plan is missing. Those fields stay unresolved on the request. They do not reopen the case. This was a real bug: an earlier live attempt stopped at "needs staff input" only because the service date was not ISO, and the procedure mismatch was hidden. The fix is in commit `7ce2717`.
 - Requires a policy citation and a chart citation for any resolved judgment. If every citation is dropped, the stage fails. It does not invent sources.
 
@@ -157,7 +157,7 @@ Every displayed source span stores the document hash, the extraction id, the pag
 | Immutable artifacts and fingerprints | A result can be tied to the bytes, the prompt, and the model. | Reuse is strict. A new document id misses section checkpoints. A completed build is reused by file hash, which surprises people who re-upload and expect a full recompute. |
 | Status, phase, and outcome are separate fields | A crash is not "documentation missing." | The UI has to teach three words. |
 | No manual "met" | Staff text must not become chart evidence. | The demo cannot click its way to a satisfied checklist. |
-| OpenAI-compatible adapter, explicit model | Direct OpenAI works with no proxy. Gemini and local models work when the env file says so. | The transport, schema, and timeouts have to be configured. A wrong timeout fails a correct model. |
+| OpenAI-compatible adapter, explicit model | Direct OpenAI needs no proxy. Compatible endpoints require explicit settings. | The transport, schema, and timeouts have to be configured. A wrong timeout fails a correct model. |
 | Native text only | Offsets have to land on real glyphs. | Scanned faxes are rejected. That will be the first real clinic failure. |
 | Flat candidate schema, local graph | Structured output cannot express a recursive tree reliably. | The compiler is where the real policy object is born, and it is the part that fails closed. |
 | Exact quote, one block | A reviewer can open the page and see the sentence. | Line wraps across blocks and hyphenated line breaks fail. That is intentional. |
@@ -167,13 +167,13 @@ Every displayed source span stores the document hash, the extraction id, the pag
 
 ## Trade-offs you will be asked about
 
-**Speed against inspectability.** Four section calls at a time, and no streaming progress. On `gemini-3.8-flash-high` through the local proxy, the fresh guideline preparation was on the order of tens of minutes, not two to six. Later assessments of the same guideline skip the compile. The chart is one call (about four minutes on this run). Applicability was about 95 seconds. A document that says the first sample run takes 2–6 minutes is wrong for this model. Pull request #1 currently says that. Do not merge it unchanged.
+**Speed against inspectability.** Four section calls at a time, and no streaming progress. On `gemini-3.8-flash-high` through the local proxy, the fresh guideline preparation was on the order of tens of minutes, not two to six. Later assessments of the same guideline skip the compile. The chart is one call (about four minutes on this run). Applicability was about 95 seconds. Budget time for a fresh build when rehearsing the demo.
 
-**Fail closed against finishing the demo.** The fresh re-read stopped four times before it completed: a blank section title, rules that were not labeled as requirements, a chart citation with a block id that is not on the page, and blank anatomy strings. Each stop kept the sections that had already saved. The repairs keep the cited material and add a blocking review issue, or they drop the unsourced field. They do not loosen `resolve()`, and they do not cross blocks. `origin/main` at `7ce2717` has the mismatch-versus-dates fix and the long-guideline compiler. It does not have those four later repairs. A teammate who clones `main` and re-extracts can hit the same stops.
+**Fail closed against finishing the demo.** The fresh re-read stopped four times before it completed: a blank section title, rules that were not labeled as requirements, a chart citation with a block id that is not on the page, and blank anatomy strings. Each stop kept the sections that had already saved. The repairs keep the cited material and add a blocking review issue, or they drop the unsourced field. They do not loosen `resolve()`, and they do not cross blocks. Commit `7ce2717` preserved a cited mismatch despite unresolved dates. Commit `a92abea` added the four later repairs. The December checks include both commits.
 
 **Completeness against what the model omitted.** The compiler can prove a quote is real and a graph is connected. It cannot prove the model extracted every exception. The 293 blocking issues catch the gaps the model admitted or the code could see (bad dates, unsupported operators, unaudited blocks). A condition the model never mentioned is invisible. The control for that is a separate annotated evaluation, which has not been run live. Say that. Do not claim the 65 requirements are a complete encoding of the vein policy.
 
-**Reuse against freshness.** Completed builds are keyed by file hash. That is what makes the second patient cheap. It is also why "I uploaded the PDF again" does not recompute the rules. The fresh demo deleted builds and checkpoints first, then uploaded again.
+**Reuse against freshness.** Completed builds are keyed by file hash, document role and compatible configuration. That is what makes the second patient cheap. It is also why "I uploaded the PDF again" does not recompute the rules. Use **Rebuild new version** to create a fresh version while preserving earlier assessments.
 
 **One chart call against long charts.** Splitting the guideline was necessary. Splitting the chart was not, for a 7-page note. A long chart hits `unsupported_input` at the byte budget. There is no retrieval. Adding retrieval without a recall test would hide missing pages.
 
@@ -195,13 +195,12 @@ Not established:
 - That the 65 requirements are clinically complete.
 - That another model, or direct OpenAI, behaves the same way.
 - That the 98-page guideline path has been run live.
-- That `make check` and `make browser-test` have been re-run since the four local repairs. They passed on `7ce2717` (544 backend tests, 26 frontend tests, 14 browser tests). The later repairs have focused unit tests only.
 
 ## What a clone includes
 
 The application includes section compilation, reconcile batching, merge slicing, audit packets, the smaller applicability packet, unsourced request fields dropped, and a cited mismatch that survives a bad date. A blank section title, rules that were not labeled as requirements, a chart block id that is not on the page, and a blank anatomy field no longer abort the build. A chart statement that is dropped, or kept without one of its citations or conflict partners, adds uncertainty and a blocking review issue so it cannot support a favorable checklist.
 
-Pull request [#1](https://github.com/alexeynesteruk/aira/pull/1) is an older docs proposal. Do not merge it as written. Its recommended request deadline is 120 seconds, and it says the first sample assessment takes about 2–6 minutes. Both contradict the run you will demo. The deadlines in `.env.example` are 600, 1200, and 1220 seconds.
+The sample timeout values in `.env.example` are commented examples. To reproduce those settings, configure the request, adapter-stage and workflow-stage timeouts explicitly. The recorded run used 600, 1200 and 1220 seconds respectively.
 
 ## How to talk about a failure
 
@@ -210,7 +209,7 @@ If a run fails, read the phase and the error code before changing a prompt.
 | What you see | What it means |
 | --- | --- |
 | `citation_invalid` / `quote_not_found` | The quote is not in one block on that page. Often a line wrap. Do not fuzzy-match it. |
-| `unknown_block` | The model named a block id that is not on the page. Rules should fail. Scope and chart, locally, retry the quote once. |
+| `unknown_block` | The model named a block id that is not on the page. Rules should fail. Scope and chart retry the quote once on that page. |
 | `invalid_output` | The candidate broke a domain rule: empty required text, bad graph, unsourced resolved judgment. |
 | `unsupported_input` | The packet or the PDF exceeded a budget. Raising `max_context_characters` would also change the workflow fingerprint. Prefer sending less duplicated JSON. |
 | `needs_input` | A real stop for a missing date or an unsourced field when the scope is not already a cited mismatch. |

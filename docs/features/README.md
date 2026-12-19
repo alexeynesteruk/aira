@@ -34,7 +34,7 @@ WP-19 is the October 18 long-document extension, with BR-013/TR-019/A21 and its 
 
 Start with [WP-01](01-repository-foundation.md), then establish the [WP-02 contracts](02-domain-contracts.md) and [WP-03 expectations](03-evaluation-fixtures.md). After the contract baseline, storage can progress independently. After the core fixtures, native PDF extraction, model feasibility, and pure validation/rule evaluation can proceed in parallel.
 
-Applicability, policy, and evidence stages can be developed against shared fixtures before their runtime integration. The workflow can be completed only after the input-limit decision. The initial MVP explicitly rejects unsupported scans; handling unusable pages and setting measured limits are mandatory. OCR requires a later justified scope decision. Follow the [dependency graph and table](../work-breakdown.md#work-packages-and-dependencies) for later work and completion prerequisites.
+Applicability, policy, and evidence stages can be developed against shared fixtures before their runtime integration. The workflow can be completed only after the input-limit decision. The initial MVP explicitly rejects unsupported scans; handling unusable pages and setting measured limits are mandatory. The optional Tesseract path stays off by default until its quality and failure behavior are verified. Follow the [dependency graph and table](../work-breakdown.md#work-packages-and-dependencies) for later work and completion prerequisites.
 
 ## Requirements and evidence
 

@@ -2,7 +2,7 @@
 
 Build a provider-facing evidence checklist that helps clinic staff prepare a prior authorization request using an uploaded patient chart and insurer guideline. Staff should be able to identify the applicable requirements, inspect the supporting evidence, and resolve documentation gaps before submission.
 
-This is the business requirements document (BRD), updated October 18, 2026. BR-001–BR-012 retain their identifiers; the user-authorized long-document feature adds BR-013. Earlier foundation, contracts, fixtures, and staff workflow components have recorded evidence. The independent-extraction refactor and WP-19 long-document feature require integrated verification; live semantic evaluation and release remain open. The [implementation plan](../implementation-plan.md), [technical design document](../architecture.md), and [evaluation cases](../evaluation.md) define delivery and technical detail. The [work breakdown](../work-breakdown.md) owns current package status.
+The business requirements document (BRD) was updated December 19, 2026. BR-001–BR-012 retain their identifiers and BR-013 covers long guidelines. Independent extraction and long-document compilation passed [integrated local checks](../work-breakdown.md#december-19-2026-review-and-regression-checks). Live semantic evaluation and release remain open. The [implementation plan](../implementation-plan.md), [technical design document](../architecture.md), and [evaluation cases](../evaluation.md) define delivery and technical detail. The [work breakdown](../work-breakdown.md) owns current package status.
 
 ## Problem and requirement sources
 
@@ -119,11 +119,11 @@ Acceptance: [A19](../evaluation.md#required-scenarios), the [final verification 
 
 ### BR-013 Long guideline preparation and reuse
 
-Staff can now prepare either document independently, inspect source coverage and saved versions, retry a failed build, and select the exact completed version used for an assessment. Direct OpenAI configuration is backend-only and needs no proxy; an OpenAI-compatible `/v1` endpoint is optional and is selected by an explicit `OPENAI_BASE_URL` in the env file, never by a value that exists only in the shell. Build approval records review state and retains all source/interpretation blockers. The [WP-19 implementation record](../results/wp19-implementation.md) separates delivered behavior, controlled evidence, and the open live quality/reviewer-release gates.
+Staff can now prepare either document independently, inspect source coverage and saved versions, retry a failed build, and select the exact completed version used for an assessment. Direct OpenAI configuration is backend-only and needs no proxy; an OpenAI-compatible `/v1` endpoint requires [explicit configuration](../model-provider.md#reviewer-configuration). Build approval records review state and retains all source/interpretation blockers. The [WP-19 implementation record](../results/wp19-implementation.md) separates delivered behavior, controlled evidence, and the open live quality/reviewer-release gates.
 
 **Origin: user clarification on October 18, 2026, informed by the [research log](../research/long-document-rule-extraction.md).** Staff can prepare a complete 100–200-page guideline without a chart using bounded, structure-aware extraction. Definitions, procedure-specific branches, distant exceptions, tables, and cross-references retain their meaning and sources. Staff can inspect coverage, unresolved interpretation, progress, and failures; partial processing cannot appear as a complete rule set. A prepared version is saved and reused across patients and restarts. Retrying or rebuilding preserves prior versions and assessments. Changing the guideline does not silently rewrite saved chart facts.
 
-This adds a measured long-document acceptance target to the original scope; it does not claim that current parser/model limits or the working-tree prototype satisfy it. Source ambiguity and absent referenced material require review. Direct OpenAI access remains required, with a compatible endpoint optional.
+Controlled builds demonstrate processing of fictional 100- and 200-page inputs. Independent evaluation must still establish that the model preserves the requirements and their relationships. Source ambiguity and absent referenced material require review. Direct OpenAI access remains required, with a compatible endpoint optional.
 
 Acceptance: [A21](../evaluation.md#required-scenarios), A09/A13–A20, and [WP-19's LD-AC01–LD-AC12](../features/19-long-document-rule-compilation.md#acceptance-checks).
 
@@ -137,7 +137,7 @@ The following questions remain implementation or delivery decisions rather than 
 | --- | --- |
 | Staff have the intended chart, guideline, and sufficient request context. | Clarification must be possible when plan, procedure, relevant dates, or policy version cannot be established. A user annotation retains its origin and any source conflict. |
 | The release has a bounded PDF envelope. | The initial native parser rejects every raster-image page, including decorative images, as well as unsupported rotation/forms. Preserve every page and explain the rejection. Publish the tested boundary; final model-input limits and broader layout support remain validation work. |
-| Reviewers can obtain the required OpenAI model access. | The supplied key currently fails inference with insufficient quota. The user deferred account resolution; live validation remains an open gate, without reducing the required product scope. Verify the reviewer credential path before delivery. |
+| Reviewers can obtain the required OpenAI model access. | The October 18 direct OpenAI probe failed with insufficient quota. The user deferred account resolution; live validation remains an open gate, without reducing the required product scope. Verify the reviewer credential path before delivery. |
 | Evaluation expectations can be independently reviewed. | Select the second policy family and annotate its requirements and cases before using it to claim generality. Preserve a held-out release pair. |
 | Delivery timing is relative to the call. | Confirm the actual call date and submission deadline when available; retain the one-day lead time and 45-minute discussion requirement. |
 

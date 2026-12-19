@@ -2,7 +2,7 @@
 
 The initial MVP uses OpenAI through the Responses API. This October 18, 2026 decision follows the user's provider selection. The application remains a local FastAPI/React service with a thin model adapter. Direct OpenAI access using a reviewer-provided backend API key is required; an explicitly configured OpenAI-compatible `/v1` endpoint is optional. Cloud deployment is outside this MVP.
 
-The supplied key lists models, but inference failed with `insufficient_quota` on October 18. The user deferred quota resolution; see the [feasibility record](results/model-feasibility.md). M1 must verify a supported model/API/schema combination on the annotated cases before selecting a tested default. `gpt-6-astra` was the initial probe candidate, not a validated model selection. [WP-05](work-breakdown.md#wp-05-model-experiment-and-adapter) owns the remaining experiment.
+On October 18 the direct OpenAI probe listed models, then failed inference with `insufficient_quota`. The [October 19 mismatch](how-the-application-works.md) used a compatible endpoint and did not exercise direct OpenAI. The user deferred quota resolution; see the [feasibility record](results/model-feasibility.md). M1 must verify a supported model/API/schema combination on the annotated cases before selecting a tested default. `gpt-6-astra` was the initial probe candidate, not a validated model selection. [WP-05](work-breakdown.md#wp-05-model-experiment-and-adapter) owns the remaining experiment.
 
 ## Model contract
 
@@ -16,7 +16,15 @@ Flat policy nodes and explicit document/page/span references remain the domain r
 
 Read `OPENAI_API_KEY` only on the server. Do not put it in frontend build variables, committed files, model prompts, exports, or logs. Record key presence and useful configuration errors without exposing the value. `AIRA_MODEL` is nonsecret configuration and must identify the model actually exercised in the experiment.
 
-Document the key/model prerequisites for the local reviewer launch. For direct mode use `OPENAI_API_KEY`, explicit `AIRA_MODEL`, and leave `OPENAI_BASE_URL` unset. That path uses `https://api.openai.com/v1` and the Responses transport. A base URL or transport set only in the process environment is ignored. An `OPENAI_BASE_URL` written in the env file selects that OpenAI-compatible `/v1` endpoint for every call; chat completions are the default there, and `AIRA_LLM_TRANSPORT=responses` opts into the Responses API. `AIRA_LLM_BACKEND=litellm` takes the URL from the process environment when the file does not set one, and still requires a URL. All section, group/merge, audit, chart, scope, evidence, repair, and preflight calls share the selected adapter. Do not inherit a personal gateway silently, fall back between providers, or require a running proxy for direct mode. Test all extraction/assessment stages with controlled routing checks and a separate clean-checkout live direct-OpenAI run. The UI and liveness remain available when configuration is absent. Readiness checks local prerequisites and configuration; it does not perform periodic paid inference or assert remote model access. A separate explicit live preflight verifies the configured provider/model and records its outcome. Fixture mode remains labeled test execution and never substitutes silently for a failed live request.
+Choose the backend on the server. Set `AIRA_MODEL` explicitly in every mode.
+
+| Connection | Settings | Default transport |
+| --- | --- | --- |
+| Direct OpenAI | Set `OPENAI_API_KEY` and leave `OPENAI_BASE_URL` and `AIRA_LLM_BACKEND` unset. A URL or transport present only in the shell is ignored. | Responses at `https://api.openai.com/v1` |
+| Compatible endpoint | Put its `OPENAI_BASE_URL` in `.env`. Supply the endpoint's key if it requires authentication. A local endpoint without authentication can omit the key. | Chat completions for a custom URL |
+| Explicit compatible backend using shell settings | Set `AIRA_LLM_BACKEND` to `openai_compatible`, `custom` or `litellm` and supply the URL in the environment when the file has none. | Chat completions |
+
+The file's URL and transport take precedence. Set `AIRA_LLM_TRANSPORT=responses` in the file to use Responses on a compatible endpoint that supports it. The adapter reads a shell transport only in explicit compatible mode when the file has no URL. Use credentials intended for the selected endpoint. All section, group/merge, audit, chart, scope, evidence, repair, and preflight calls share the selected adapter. Do not inherit a personal gateway silently, fall back between providers, or require a running proxy for direct mode. Test all extraction/assessment stages with controlled routing checks and a separate clean-checkout live direct-OpenAI run. The UI and liveness remain available when configuration is absent. Readiness checks local prerequisites and configuration; it does not perform periodic paid inference or assert remote model access. A separate explicit live preflight verifies the configured provider/model and records its outcome. Fixture mode remains labeled test execution and never substitutes silently for a failed live request.
 
 ## Reliability and measurement
 
@@ -32,7 +40,7 @@ Record elapsed time, attempts, request identifiers when available, token usage, 
 
 Start with native page-aware PDF text/layout extraction. The default parser rejects image-only/unusable pages and unsupported rotation/forms/annotations; OCR remains opt-in. Intake is bounded at 250 pages / 10 MiB with a separate per-call/build budget. No page may disappear from an ordinary completed assessment. WP-15 finalizes the measured byte/page/token envelope from parser and model experiments; parser defaults alone are not a model-context guarantee.
 
-OCR is a later option if representative failures justify the added dependency and an explicit scope decision includes it. Do not claim OCR support for the initial text-based implementation.
+The parser can invoke Tesseract for image-only pages with `NativePdfConfig(ocr_enabled=True)`. The standard launcher leaves it off. OCR accuracy and support for arbitrary scans have not been established.
 
 ## Requirements and verification
 

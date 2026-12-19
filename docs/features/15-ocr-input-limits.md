@@ -1,6 +1,6 @@
 # OCR decision and supported input limits
 
-Staff and assessors know which PDFs the release can process and receive explicit rejection when an input exceeds that boundary. Document and model-integration owners establish measured native-text limits. Unsupported scans are explicitly rejected in the initial MVP; adding OCR requires a later justified scope decision.
+Staff and assessors know which PDFs the release can process and receive explicit rejection when an input exceeds that boundary. Document and model-integration owners establish measured native-text limits. Unsupported scans are explicitly rejected in the initial MVP; enabling OCR by default requires separate verification.
 
 **Work package:** [WP-15](../work-breakdown.md#wp-15-ocr-and-input-envelope). **Kind:** Enabler. **Milestone:** M2. **Owner role:** Documents/model integration. **Status:** [Work breakdown](../work-breakdown.md#work-packages-and-dependencies).
 
@@ -12,7 +12,7 @@ Staff and assessors know which PDFs the release can process and receive explicit
 
 ## Technical requirements
 
-[TR-003](../requirements/technical-requirements.md#tr-003-ocr-support-and-input-limits) requires an explicit native-text support boundary and complete page accounting. Image-only or unusable pages must be identified rather than represented as absent clinical evidence. A later OCR adapter would need extraction-method, model/block, and original-page provenance plus its own failure and limit checks. [TR-016](../requirements/technical-requirements.md#tr-016-measurement-and-resource-budgets) requires measured byte/page/token budgets and visible exhaustion rather than truncation.
+[TR-003](../requirements/technical-requirements.md#tr-003-ocr-support-and-input-limits) requires an explicit native-text support boundary and complete page accounting. Image-only or unusable pages must be identified rather than represented as absent clinical evidence. The opt-in OCR path needs extraction-method, model/block, and original-page provenance plus its own failure and limit checks. [TR-016](../requirements/technical-requirements.md#tr-016-measurement-and-resource-budgets) requires measured byte/page/token budgets and visible exhaustion rather than truncation.
 
 ## Implementation tasks
 

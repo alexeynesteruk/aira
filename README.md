@@ -2,7 +2,7 @@
 
 Take-home project for Aira's Forward Deployed Engineer assessment. The intended product helps clinic staff compare patient chart evidence with an uploaded insurer guideline and identify gaps before submitting a prior authorization request.
 
-The FastAPI/React workspace, strict domain contracts, independently reviewed fixtures, and a local verification suite are implemented. Native PDF extraction, versioned local storage, pure provenance/rule evaluation, provider-candidate conversion, the assessment workflow engine, the OpenAI stage interpreter, the HTTP source API, exports, and the staff review UI are implemented and tested, tracked in the [work breakdown](docs/work-breakdown.md). A configured OpenAI-compatible endpoint has completed the supplied chart and vein guideline as an applicability mismatch. Direct OpenAI still needs a project with quota.
+The FastAPI/React workspace, strict domain contracts, independently reviewed fixtures, and a local verification suite are implemented. Native PDF extraction, versioned local storage, pure provenance/rule evaluation, provider-candidate conversion, the assessment workflow engine, the OpenAI stage interpreter, the HTTP source API, exports, and the staff review UI are implemented and tested, tracked in the [work breakdown](docs/work-breakdown.md). The [recorded run](docs/how-the-application-works.md) used an OpenAI-compatible endpoint and stopped at a policy mismatch. The [latest local checks](docs/work-breakdown.md#december-19-2026-review-and-regression-checks) used controlled inputs. A matched-case benchmark and direct OpenAI verification remain open.
 
 ## Development
 
@@ -13,7 +13,7 @@ make install
 make check
 ```
 
-Start `make dev-api` and `make dev-ui` in separate terminals, then open http://localhost:5173. Alternatively, `npm --prefix frontend run build` followed by `make dev-api` serves the built UI at http://localhost:8000. `/health` and `/health/live` return 200; `/health/ready` returns 503 until `OPENAI_API_KEY` and `AIRA_MODEL` are configured (see `.env.example`), since the app then starts the real workflow engine. The application stores its data under `AIRA_DATA_DIR`, defaulting to `data/app`; the `/api` routes accept document uploads, standalone document preparation (build, retry, rebuild, approve, reject), assessment submissions, status polling, source pages, and exports. Submitting an assessment makes billable model calls. The first read of the sample guideline takes tens of minutes; a later assessment reuses the saved rule set.
+Start `make dev-api` and `make dev-ui` in separate terminals, then open http://localhost:5173. Alternatively, `npm --prefix frontend run build` followed by `make dev-api` serves the built UI at http://localhost:8000. `/health` and `/health/live` report liveness. `/health/ready` returns 503 if storage, provider configuration, worker settings or processing are unavailable. Readiness makes no inference calls. The application stores its data under `AIRA_DATA_DIR`, defaulting to `data/app`; the `/api` routes accept document uploads, standalone document preparation (build, retry, rebuild, approve, reject), assessment submissions, status polling, source pages, and exports. Submitting an assessment makes billable model calls. The first read of the sample guideline takes tens of minutes; a later assessment reuses the saved rule set.
 
 Run the saved Chromium tests after installing the browser:
 
@@ -26,7 +26,7 @@ make browser-test
 
 ## Reviewer quick start
 
-Prerequisites: uv and Node 24/npm. No OpenAI key is needed to boot the application, but real assessment work requires it.
+Prerequisites: uv and Node 24/npm. The app can boot without credentials. Direct OpenAI assessments require a server-side key and model. See [compatible endpoint settings](docs/model-provider.md#reviewer-configuration) for other configurations.
 
 1. `cp .env.example .env` and set `OPENAI_API_KEY` and `AIRA_MODEL` (server-side only — the key never reaches the browser).
 2. `./scripts/launch.sh` — installs locked dependencies, builds the UI, and serves everything at http://localhost:8000.
@@ -77,7 +77,7 @@ The local command is `./scripts/launch.sh`. It serves the review UI and API and 
 
 The [WP-19 implementation](docs/results/wp19-implementation.md) uses full-source structural chunks, immutable section outputs, bounded group reconciliation, a final scope merge when needed, source-coverage audits, and deterministic graph compilation. Saved guideline rules and chart facts are independent. A new patient or changed request reuses the policy build; a changed policy reuses chart facts. Failed builds retain completed checkpoints for linked retry. Rebuild creates a new version; it does not replace a saved assessment.
 
-Direct OpenAI uses backend-only `OPENAI_API_KEY`, explicit `AIRA_MODEL`, and the official Responses API when `.env` does not set an endpoint. A base URL or transport that exists only in the shell is ignored. To use any OpenAI-compatible `/v1` API (e.g. local Ollama, vLLM, Groq, DeepSeek, Together, OpenRouter, or LiteLLM), set `OPENAI_BASE_URL` and `AIRA_MODEL` in `.env` (and optionally `AIRA_LLM_BACKEND=openai_compatible`). For local endpoints without authentication (such as Ollama or vLLM), `OPENAI_API_KEY` can be omitted. The adapter automatically handles chat completions transport, adaptive fallback between `max_completion_tokens` and `max_tokens`, `json_schema` and `json_object` structured outputs, and strips markdown code fences from model outputs. `AIRA_LLM_BACKEND=litellm` is only needed to take the URL from the process environment instead of the file. Health displays the active connection and model and never makes inference calls. No API key is sent to the browser.
+Direct OpenAI uses backend-only `OPENAI_API_KEY`, explicit `AIRA_MODEL` and the Responses API. To select an OpenAI-compatible endpoint, set `OPENAI_BASE_URL` and `AIRA_MODEL` in `.env`. The [provider guide](docs/model-provider.md#reviewer-configuration) covers authentication, transport and environment precedence. Health reports the active connection and model without exposing the key.
 
 Standalone CLI preparation uses the same service and adapter:
 
@@ -124,7 +124,7 @@ frontend/                    React/TypeScript UI, unit tests, and saved browser 
 tests/                       Backend unit/integration tests and fixture contracts
 evals/                       Development/reserved case inputs and expected outcomes
 scripts/                     One-line launch script and development entry points
-.github/workflows/ci.yml      Required checks and browser tests
+.github/workflows/ci.yml    Workflow definition retained for reference. Verification runs locally.
 docs/
   README.md                  Requirements and documentation guide
   requirements/
