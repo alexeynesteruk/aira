@@ -45,6 +45,11 @@ export function App() {
     setRunId(id)
   }, [])
 
+  const openBuild = useCallback((id: string) => {
+    window.history.pushState({}, '', `/?build=${id}`)
+    setBuildId(id)
+  }, [])
+
   const goHome = useCallback(() => {
     window.history.pushState({}, '', '/')
     setRunId(null)
@@ -62,7 +67,7 @@ export function App() {
           <>
             <h1>Saved document build</h1>
             <button type="button" onClick={goHome}>New assessment</button>
-            <DocumentBuild key={buildId} initialBuildId={buildId} enabled={availability === 'ready'} />
+            <DocumentBuild key={buildId} initialBuildId={buildId} onOpenBuild={openBuild} enabled={availability === 'ready'} />
           </>
         ) : runId ? (
           <RunView key={runId} runId={runId} onOpenRun={openRun} onNewRun={goHome} />

@@ -172,6 +172,9 @@ function RequestSummary({
               {annotation.resolution_reason
                 ? ` — resolved: ${annotation.resolution_reason}`
                 : ''}
+              {annotation.original_sources && (
+                <Citations sources={annotation.original_sources} label="Original source" onOpen={onCite} />
+              )}
             </li>
           ))}
         </ul>
@@ -233,7 +236,15 @@ function Provenance({ run }: { run: RunRecord }) {
   )
 }
 
-function Issues({ run }: { run: RunRecord }) {
+function sourceLabel(run: RunRecord) {
+  return (source: SourceSpan) => source.document_id === run.policy_document_id ? 'Policy' : 'Chart'
+}
+
+function Issues({ run, onCite }: { run: RunRecord; onCite: (source: SourceSpan) => void }) {
+  // Policy sections and review issues are rendered below with their sources.
+  const blockers = run.result?.evaluation?.blockers.filter(
+    (blocker) => !['review_issue', 'unresolved_policy_section'].includes(blocker.code),
+  ) ?? []
   const issues = [
     ...(run.result?.policy?.issues ?? []),
     ...(run.result?.issues ?? []),
@@ -241,11 +252,17 @@ function Issues({ run }: { run: RunRecord }) {
       (section) => section.disposition === 'unresolved',
     ) ?? []),
   ]
-  if (issues.length === 0) return null
+  if (!issues.length && !blockers.length) return null
   return (
     <section aria-labelledby="issues-heading">
       <h3 id="issues-heading">Issues</h3>
       <ul>
+        {blockers.map((blocker, index) => (
+          <li key={index}>
+            <strong>Blocks readiness</strong> — {blocker.code.replaceAll('_', ' ')}
+            {blocker.reference_id && <> for <code>{blocker.reference_id}</code></>}. {blocker.message}
+          </li>
+        ))}
         {issues.map((issue, index) => (
           <li key={'issue_id' in issue ? issue.issue_id : `section-${index}`}>
             {'message' in issue ? (
@@ -255,8 +272,9 @@ function Issues({ run }: { run: RunRecord }) {
                 {` Action: ${issue.action}.`}
               </>
             ) : (
-              <>Unresolved section: {issue.heading}</>
+              <>Unresolved section: {issue.heading}. {issue.explanation} <strong>— blocks readiness</strong></>
             )}
+            <Citations sources={issue.sources} label={sourceLabel(run)} onOpen={onCite} />
           </li>
         ))}
       </ul>
@@ -317,6 +335,8 @@ export function RunView({
 }) {
   const [run, setRun] = useState<RunRecord | null>(null)
   const [error, setError] = useState<ApiRequestError | null>(null)
+  const [refresh, setRefresh] = useState(0)
+  const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState<string | null>(null)
   const [source, setSource] = useState<{ span: SourceSpan; documentName: string } | null>(
     null,
@@ -349,7 +369,7 @@ export function RunView({
       cancelled = true
       if (timerId !== undefined) window.clearTimeout(timerId)
     }
-  }, [runId])
+  }, [runId, refresh])
 
   const openSource = useCallback(
     (span: SourceSpan) => {
@@ -381,7 +401,8 @@ export function RunView({
   }, [documentIds])
 
   async function startNewRun() {
-    if (!run) return
+    if (!run || retrying) return
+    setRetrying(true)
     setRetryError(null)
     try {
       const accepted = await submitAssessment({
@@ -397,15 +418,24 @@ export function RunView({
           ? `${cause.message}${cause.action ? ` ${cause.action}` : ''}`
           : 'The new run could not be started.',
       )
+    } finally {
+      setRetrying(false)
     }
   }
 
-  if (error && !run) {
+  if (error) {
     return (
       <section>
         <p className="error-note" role="alert">
-          {error.message} {error.action ?? ''}
+          Status unavailable for <code>{runId}</code>. {error.message} {error.action ?? ''}
         </p>
+        <button type="button" onClick={() => {
+          setError(null)
+          setRun(null)
+          setRefresh(value => value + 1)
+        }}>
+          Retry status check
+        </button>{' '}
         <button type="button" onClick={onNewRun}>
           Back to uploads
         </button>
@@ -424,7 +454,7 @@ export function RunView({
         </h2>
         <p>
           <strong>{runStatusLabel(run.status)}</strong>
-          {run.phase ? ` — ${phaseLabel(run.phase)}` : ''}
+          {run.phase && run.status !== 'completed' ? ` — ${phaseLabel(run.phase)}` : ''}
         </p>
         {(run.policy_build_id || run.chart_build_id) && <p className="note">
           Saved extractions: {run.policy_build_id && <a href={`/?build=${run.policy_build_id}`}>Policy build</a>}
@@ -461,7 +491,7 @@ export function RunView({
           {run.status === 'interrupted' || run.error?.retryable ? (
             <>
               <p className="note">Retry keeps this attempt and starts a linked run.</p>
-              <button type="button" className="primary" onClick={() => void startNewRun()}>
+              <button type="button" className="primary" disabled={retrying} onClick={() => void startNewRun()}>
                 Retry assessment
               </button>
             </>
@@ -483,10 +513,12 @@ export function RunView({
           {run.applicability && (
             <>
               <p>{run.applicability.rationale}</p>
-              <Citations sources={run.applicability.sources} label="Source" onOpen={openSource} />
+              <Citations sources={run.applicability.sources} label={sourceLabel(run)} onOpen={openSource} />
             </>
           )}
+          <RequestSummary run={run} onCite={openSource} />
           <Clarification run={run} onSubmit={onOpenRun} onCite={openSource} />
+          <button type="button" onClick={onNewRun}>Choose different documents</button>
           <ExportLinks runId={run.run_id} />
         </>
       )}
@@ -505,7 +537,7 @@ export function RunView({
             </p>
             <Citations
               sources={run.result.applicability.sources}
-              label="Source"
+              label={sourceLabel(run)}
               onOpen={openSource}
             />
           </section>
@@ -518,6 +550,9 @@ export function RunView({
                 {run.result.policy.revision_date
                   ? ` — revision ${run.result.policy.revision_date}`
                   : ''}
+                {(run.result.policy.effective_from || run.result.policy.effective_to) && (
+                  <> · Effective period {run.result.policy.effective_from ?? 'start unspecified'} to {run.result.policy.effective_to ?? 'end unspecified'}</>
+                )}
               </p>
               <Checklist
                 policy={run.result.policy}
@@ -528,7 +563,7 @@ export function RunView({
               />
             </section>
           )}
-          <Issues run={run} />
+          <Issues run={run} onCite={openSource} />
           <Provenance run={run} />
           <ExportLinks runId={run.run_id} />
         </>
@@ -536,7 +571,7 @@ export function RunView({
 
       {source && (
         <SourceViewer
-          key={`${source.span.document_id}-${source.span.page}-${source.span.block_id}`}
+          key={`${source.span.extraction_id}-${source.span.page}-${source.span.block_id}-${source.span.start}-${source.span.end}`}
           source={source.span}
           documentName={source.documentName}
           onClose={() => setSource(null)}

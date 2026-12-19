@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { ApiRequestError, getPage, type PageResponse, type SourceSpan } from '../api'
 
@@ -35,6 +35,29 @@ export function SourceViewer({
   const [page, setPage] = useState<PageResponse | null>(null)
   const [error, setError] = useState<ApiRequestError | null>(null)
 
+  const viewer = useRef<HTMLElement>(null)
+  const opener = useRef<HTMLElement | null>(null)
+
+  function close() {
+    onClose()
+    opener.current?.focus()
+  }
+
+  useEffect(() => {
+    const panel = viewer.current
+    if (!panel) return
+    const current = document.activeElement
+    if (current instanceof HTMLElement && !panel.contains(current)) opener.current = current
+    panel.focus({ preventScroll: true })
+    panel.scrollIntoView?.({ block: 'nearest' })
+  }, [])
+
+  useEffect(() => {
+    if (page && viewer.current?.contains(document.activeElement)) {
+      viewer.current.querySelector('mark')?.scrollIntoView?.({ block: 'center' })
+    }
+  }, [page, source])
+
   // The parent remounts this viewer per source via `key`, so fresh state is
   // guaranteed for each new citation.
   useEffect(() => {
@@ -58,12 +81,19 @@ export function SourceViewer({
   }, [source.document_id, source.page, source.extraction_id])
 
   return (
-    <aside className="source-viewer" role="complementary" aria-label="Source viewer">
+    <aside
+      ref={viewer}
+      tabIndex={-1}
+      className="source-viewer"
+      role="complementary"
+      aria-label="Source viewer"
+      onKeyDown={event => { if (event.key === 'Escape') close() }}
+    >
       <header>
         <h3>
           {documentName} — Page {source.page}
         </h3>
-        <button type="button" onClick={onClose} aria-label="Close source viewer">
+        <button type="button" onClick={close} aria-label="Close source viewer">
           Close
         </button>
       </header>
@@ -77,6 +107,7 @@ export function SourceViewer({
       >
         Open original PDF at page {source.page}
       </a>
+      {!page && !error && <p role="status">Loading cited page…</p>}
       {error && (
         <p className="error-note" role="alert">
           {error.message}

@@ -50,6 +50,7 @@ export const ASSESSMENT_PHASES = [
   'extracting_chart',
   'checking_applicability',
   'mapping_evidence',
+  'validating',
   'evaluating',
 ] as const
 

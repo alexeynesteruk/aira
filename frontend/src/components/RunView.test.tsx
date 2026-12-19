@@ -126,12 +126,26 @@ describe('RunView', () => {
           facts: [],
           findings: [],
           issues: [],
+          evaluation: {
+            root_id: 'root',
+            logical_value: 'unknown',
+            outcome: 'review_required',
+            traces: [],
+            satisfied_path: [],
+            blockers: [{
+              code: 'unsupported_policy_unit', reference_id: 'duration',
+              message: 'Confirm the intended unit.',
+            }],
+          },
         },
       }),
     )
     render(<RunView runId="run-1" onOpenRun={vi.fn()} onNewRun={vi.fn()} />)
     const outcome = await screen.findByRole('heading', { name: 'Review required' })
     expect(outcome).toBeVisible()
+    expect(screen.getByText('Blocks readiness').closest('li')).toHaveTextContent(
+      'unsupported policy unit for duration. Confirm the intended unit.',
+    )
     expect(screen.queryByText(/satisfied/i)).not.toBeInTheDocument()
     expect(screen.getByText('Documentation readiness only — not an insurer decision.')).toBeVisible()
   })

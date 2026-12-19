@@ -1,29 +1,19 @@
 import type { EvaluationResult, LogicalValue } from './api'
 
-/**
- * Node IDs whose branch an already-true `any` group made unnecessary.
- * Traversal only — the UI never re-evaluates rules: a node is not needed when
- * an ancestor `any` trace is true and the child link leading to it is not
- * among that ancestor's supporting children.
- */
+/** A shared requirement is needed if any active path reaches it. Only
+ * follow supporting edges at a satisfied OR. Never re-evaluate the policy. */
 export function notNeededNodeIds(evaluation: EvaluationResult): Set<string> {
   const traces = new Map(evaluation.traces.map((trace) => [trace.node_id, trace]))
-  const notNeeded = new Set<string>()
-  const pending: Array<[string, boolean]> = [[evaluation.root_id, false]]
+  const unused = new Set(traces.keys())
+  const pending = [evaluation.root_id]
   while (pending.length) {
-    const [nodeId, inherited] = pending.pop()!
-    const trace = traces.get(nodeId)
-    if (!trace) continue
-    if (inherited) notNeeded.add(nodeId)
-    for (const child of trace.children) {
-      const skipped =
-        trace.kind === 'any' &&
-        trace.logical_value === 'true' &&
-        !trace.supporting_children.includes(child)
-      pending.push([child, inherited || skipped])
-    }
+    const id = pending.pop()!
+    if (!unused.delete(id)) continue
+    const trace = traces.get(id)!
+    const satisfiedOr = trace.kind === 'any' && trace.logical_value === 'true'
+    pending.push(...(satisfiedOr ? trace.supporting_children : trace.children))
   }
-  return notNeeded
+  return unused
 }
 
 export function traceValues(

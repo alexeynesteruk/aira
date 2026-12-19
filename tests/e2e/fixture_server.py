@@ -5,7 +5,8 @@ Run from ``frontend/``::
     uv run --project ../backend python ../tests/e2e/fixture_server.py \\
         --port 8001 --frontend-dir dist
 
-Serves ``create_app`` against a fresh temporary store with E2EInterpreter — a
+With ``--shell`` the server runs the unconfigured application without a fixture interpreter.
+By default it serves ``create_app`` against a fresh temporary store with E2EInterpreter — a
 test-only StageInterpreter that returns source-valid domain records built from
 quotes resolved against the run's real extractions. The staff ``procedure``
 annotation is the scenario switch (a test-only control channel):
@@ -26,6 +27,7 @@ These are scripted domain records over real citations — not model output.
 """
 
 import argparse
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -419,18 +421,23 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--frontend-dir", type=Path, required=True)
+    parser.add_argument("--shell", action="store_true")
     args = parser.parse_args()
-    data_dir = Path(tempfile.mkdtemp(prefix="aira-e2e-"))
-    app = create_app(
-        frontend_dir=args.frontend_dir.resolve(),
-        data_dir=data_dir,
-        env_file=data_dir / "missing.env",
-        interpreter=E2EInterpreter(),
-        configuration=fixture_configuration(),
-        limits=fixture_limits(),
-        provider_detail=PROVIDER_DETAIL,
-    )
-    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    # Never start a test worker on the reviewer's database or inherit a live model.
+    for key in ("OPENAI_API_KEY", "AIRA_MODEL"):
+        os.environ.pop(key, None)
+    with tempfile.TemporaryDirectory(prefix="aira-e2e-") as directory:
+        data_dir = Path(directory)
+        app = create_app(
+            frontend_dir=args.frontend_dir.resolve(),
+            data_dir=data_dir,
+            env_file=data_dir / "missing.env",
+            interpreter=None if args.shell else E2EInterpreter(),
+            configuration=None if args.shell else fixture_configuration(),
+            limits=None if args.shell else fixture_limits(),
+            provider_detail=None if args.shell else PROVIDER_DETAIL,
+        )
+        uvicorn.run(app, host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

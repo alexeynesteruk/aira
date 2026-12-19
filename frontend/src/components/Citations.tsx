@@ -28,7 +28,7 @@ export function Citations({
   onOpen,
 }: {
   sources: SourceSpan[]
-  label: string
+  label: string | ((source: SourceSpan) => string)
   onOpen: (source: SourceSpan) => void
 }) {
   if (sources.length === 0) return null
@@ -38,7 +38,7 @@ export function Citations({
         <Citation
           key={`${source.block_id}-${source.start}-${index}`}
           source={source}
-          label={label}
+          label={typeof label === 'function' ? label(source) : label}
           onOpen={onOpen}
         />
       ))}

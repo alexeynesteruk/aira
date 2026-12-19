@@ -49,6 +49,20 @@ describe('notNeededNodeIds', () => {
     expect(notNeeded.has('node-a')).toBe(false)
   })
 
+  it('keeps a mandatory shared node even when one OR edge skips it', () => {
+    const evaluation: EvaluationResult = {
+      root_id: 'root', logical_value: 'unknown', outcome: 'documentation_gaps_or_contrary_evidence',
+      satisfied_path: [], blockers: [],
+      traces: [
+        trace('root', 'all', 'unknown', { children: ['group', 'shared'] }),
+        trace('group', 'any', 'true', { children: ['a', 'shared'], supporting_children: ['a'] }),
+        trace('a', 'criterion', 'true'),
+        trace('shared', 'criterion', 'unknown'),
+      ],
+    }
+    expect(notNeededNodeIds(evaluation).size).toBe(0)
+  })
+
   it('marks nothing not needed when an any group is false or unknown', () => {
     const evaluation: EvaluationResult = {
       root_id: 'root',

@@ -75,6 +75,11 @@ export function FindingCard({
             <p>
               <strong>{relationLabel(reference.relation)}:</strong> {fact.proposition}
             </p>
+            {(fact.event_date || fact.documentation_date) && (
+              <p className="note">
+                Event date {fact.event_date ?? 'unknown'} · Documented {fact.documentation_date ?? 'on an unknown date'}
+              </p>
+            )}
             <Citations sources={fact.sources} label="Chart" onOpen={onCite} />
           </div>
         )
@@ -111,74 +116,67 @@ function matchesCriterionFilter(
   return true
 }
 
+function indexChecklist(policy: Policy, evaluation?: EvaluationResult | null) {
+  const unused = evaluation ? notNeededNodeIds(evaluation) : new Set<string>()
+  const neededCriteria = new Set<string>()
+  const parents = new Map<string, string[]>()
+  for (const node of policy.nodes) {
+    if (node.criterion_id && !unused.has(node.node_id)) neededCriteria.add(node.criterion_id)
+    for (const child of node.children ?? []) {
+      const links = parents.get(child) ?? []
+      links.push(node.node_id)
+      parents.set(child, links)
+    }
+  }
+  return {
+    unused, neededCriteria, parents,
+    nodes: new Map(policy.nodes.map(node => [node.node_id, node])),
+    criteria: new Map(policy.criteria.map(item => [item.criterion_id, item])),
+    satisfied: new Set(evaluation?.satisfied_path ?? []),
+    values: evaluation ? traceValues(evaluation) : new Map<string, never>(),
+  }
+}
+
+type ChecklistIndex = ReturnType<typeof indexChecklist>
+
 function computeVisibleNodeIds(
-  policy: Policy,
-  findingsMap: Map<string, Finding>,
+  index: ChecklistIndex,
+  findings: Map<string, Finding>,
   filter: ChecklistFilter,
   query: string,
 ): Set<string> | null {
-  if (filter === 'all' && !query.trim()) {
-    return null
-  }
-  const criteriaMap = new Map(policy.criteria.map((c) => [c.criterion_id, c]))
-  const nodeMap = new Map(policy.nodes.map((n) => [n.node_id, n]))
-  const matchingLeaves = new Set<string>()
-
-  for (const node of policy.nodes) {
-    if (node.kind === 'criterion' && node.criterion_id) {
-      const crit = criteriaMap.get(node.criterion_id)
-      const finding = findingsMap.get(node.criterion_id)
-      if (crit && matchesCriterionFilter(crit, finding, filter, query)) {
-        matchingLeaves.add(node.node_id)
-      }
+  if (filter === 'all' && !query.trim()) return null
+  const pending: string[] = []
+  for (const node of index.nodes.values()) {
+    if (!node.criterion_id || (filter === 'missing' && index.unused.has(node.node_id))) continue
+    const criterion = index.criteria.get(node.criterion_id)
+    if (criterion && matchesCriterionFilter(criterion, findings.get(node.criterion_id), filter, query)) {
+      pending.push(node.node_id)
     }
   }
-
   const visible = new Set<string>()
-  function addWithAncestors(nodeId: string, path: string[]) {
-    if (matchingLeaves.has(nodeId)) {
-      for (const id of path) visible.add(id)
-      visible.add(nodeId)
-    }
-    const node = nodeMap.get(nodeId)
-    if (!node || node.kind === 'criterion') return
-    for (const childId of node.children ?? []) {
-      addWithAncestors(childId, [...path, nodeId])
-    }
-  }
-
-  if (policy.root_id) {
-    addWithAncestors(policy.root_id, [])
+  while (pending.length) {
+    const id = pending.pop()!
+    if (visible.has(id)) continue
+    visible.add(id)
+    pending.push(...(index.parents.get(id) ?? []))
   }
   return visible
 }
 
 function PolicyTreeNode({
-  policy,
-  node,
-  findings,
-  facts,
-  onCite,
-  evaluation,
-  visibleNodeIds,
+  index, node, findings, facts, onCite, visibleNodeIds,
 }: {
-  policy: Policy
+  index: ChecklistIndex
   node: PolicyNode
   findings: Map<string, Finding>
   facts: Map<string, ChartFact>
   onCite: OnCite
-  evaluation?: EvaluationResult | null
   visibleNodeIds: Set<string> | null
 }) {
-  if (visibleNodeIds !== null && !visibleNodeIds.has(node.node_id)) {
-    return null
-  }
-  const nodeById = new Map(policy.nodes.map((item) => [item.node_id, item]))
-  const notNeeded = evaluation ? notNeededNodeIds(evaluation) : new Set<string>()
-  const satisfied = new Set(evaluation?.satisfied_path ?? [])
-  const values = evaluation ? traceValues(evaluation) : new Map()
+  if (visibleNodeIds !== null && !visibleNodeIds.has(node.node_id)) return null
   if (node.kind === 'criterion') {
-    const criterion = policy.criteria.find((item) => item.criterion_id === node.criterion_id)
+    const criterion = index.criteria.get(node.criterion_id ?? '')
     const finding = findings.get(node.criterion_id ?? '')
     if (!criterion || !finding) return null
     return (
@@ -187,12 +185,12 @@ function PolicyTreeNode({
         finding={finding}
         facts={facts}
         onCite={onCite}
-        notNeeded={notNeeded.has(node.node_id)}
-        onSatisfiedPath={satisfied.has(node.node_id)}
+        notNeeded={index.unused.has(node.node_id)}
+        onSatisfiedPath={index.satisfied.has(node.node_id)}
       />
     )
   }
-  const evaluated = evaluatedLabel(values.get(node.node_id))
+  const evaluated = evaluatedLabel(index.values.get(node.node_id))
   return (
     <section className="policy-node" data-kind={node.kind}>
       <h4>
@@ -203,17 +201,16 @@ function PolicyTreeNode({
         {(node.children ?? [])
           .filter((childId) => visibleNodeIds === null || visibleNodeIds.has(childId))
           .map((childId) => {
-            const child = nodeById.get(childId)
+            const child = index.nodes.get(childId)
             if (!child) return null
             return (
               <li key={childId}>
                 <PolicyTreeNode
-                  policy={policy}
+                  index={index}
                   node={child}
                   findings={findings}
                   facts={facts}
                   onCite={onCite}
-                  evaluation={evaluation}
                   visibleNodeIds={visibleNodeIds}
                 />
               </li>
@@ -247,15 +244,16 @@ export function Checklist({
   )
   const factsMap = useMemo(() => new Map(facts.map((fact) => [fact.fact_id, fact])), [facts])
 
+  const index = useMemo(() => indexChecklist(policy, evaluation), [policy, evaluation])
   const visibleNodeIds = useMemo(
-    () => computeVisibleNodeIds(policy, findingsMap, filter, query),
-    [policy, findingsMap, filter, query],
+    () => computeVisibleNodeIds(index, findingsMap, filter, query),
+    [index, findingsMap, filter, query],
   )
 
-  const root = policy.nodes.find((node) => node.node_id === policy.root_id)
+  const root = index.nodes.get(policy.root_id)
   if (!root) return null
 
-  const gapCount = findings.filter((f) => f.status === 'missing').length
+  const gapCount = findings.filter((f) => f.status === 'missing' && index.neededCriteria.has(f.criterion_id)).length
   const metCount = findings.filter((f) => f.status === 'met').length
   const notMetCount = findings.filter(
     (f) => f.status === 'not_met' || f.status === 'conflicting',
@@ -325,12 +323,11 @@ export function Checklist({
         </p>
       ) : (
         <PolicyTreeNode
-          policy={policy}
+          index={index}
           node={root}
           findings={findingsMap}
           facts={factsMap}
           onCite={onCite}
-          evaluation={evaluation}
           visibleNodeIds={visibleNodeIds}
         />
       )}

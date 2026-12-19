@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
 import {
   ApiRequestError,
@@ -6,7 +6,7 @@ import {
   submitAssessment,
   uploadDocument,
 } from '../api'
-import { DocumentBuild } from './DocumentBuild'
+import { DocumentBuild, type BuildSelection } from './DocumentBuild'
 import type { Availability } from './Readiness'
 import { annotationKind, REQUEST_FIELDS } from '../clarify'
 import { fieldLabel } from '../labels'
@@ -20,21 +20,22 @@ function DocumentSlot({
   role,
   label,
   onUploaded,
+  submitting,
   enabled,
   onBuildSelected,
 }: {
   role: 'policy' | 'chart'
   label: string
+  submitting: boolean
   enabled: boolean
-  onBuildSelected: (id: string | undefined) => void
+  onBuildSelected: (id: BuildSelection) => void
   onUploaded: (uploaded: Uploaded | null) => void
 }) {
-  const input = useRef<HTMLInputElement>(null)
   const [uploaded, setUploaded] = useState<Uploaded | null>(null)
   const [error, setError] = useState<ApiRequestError | null>(null)
   const [busy, setBusy] = useState(false)
 
-  async function upload(file: File) {
+  async function upload(file: File, input: HTMLInputElement) {
     setBusy(true)
     setError(null)
     setUploaded(null)
@@ -46,6 +47,7 @@ function DocumentSlot({
       setUploaded(next)
       onUploaded(next)
     } catch (cause) {
+      input.value = '' // A retry may select the same file after a network failure.
       setError(cause instanceof ApiRequestError ? cause : new ApiRequestError(0, 'network', 'The upload failed.'))
     } finally {
       setBusy(false)
@@ -53,16 +55,23 @@ function DocumentSlot({
   }
 
   return (
-    <fieldset className="upload-slot">
+    <fieldset className="upload-slot" disabled={submitting}>
       <legend>{label}</legend>
       <input
-        ref={input}
+        disabled={busy}
         type="file"
         accept="application/pdf"
         aria-label={label}
         onChange={(event) => {
           const file = event.target.files?.[0]
-          if (file) void upload(file)
+          if (file) {
+            void upload(file, event.currentTarget)
+          } else {
+            setUploaded(null)
+            setError(null)
+            onUploaded(null)
+            onBuildSelected(undefined)
+          }
         }}
       />
       {busy && <p className="note">Uploading…</p>}
@@ -92,17 +101,18 @@ export function Upload({
 }) {
   const [policy, setPolicy] = useState<Uploaded | null>(null)
   const [chart, setChart] = useState<Uploaded | null>(null)
-  const [policyBuild, setPolicyBuild] = useState<string>()
-  const [chartBuild, setChartBuild] = useState<string>()
+  const [policyBuild, setPolicyBuild] = useState<BuildSelection>()
+  const [chartBuild, setChartBuild] = useState<BuildSelection>()
   const [fields, setFields] = useState<Record<string, string>>({})
   const [error, setError] = useState<ApiRequestError | null>(null)
   const [busy, setBusy] = useState(false)
 
   const ready = availability === 'ready'
-  const canStart = ready && policy !== null && chart !== null && !busy
+  const buildsReady = policyBuild !== null && chartBuild !== null
+  const canStart = ready && policy !== null && chart !== null && buildsReady && !busy
 
   async function start() {
-    if (!policy || !chart) return
+    if (!policy || !chart || !buildsReady || busy) return
     setBusy(true)
     setError(null)
     try {
@@ -138,10 +148,10 @@ export function Upload({
     <section aria-labelledby="upload-heading">
       <h2 id="upload-heading">New assessment</h2>
       <div className="upload-grid">
-        <DocumentSlot role="policy" label="Policy PDF" onUploaded={setPolicy} enabled={ready} onBuildSelected={setPolicyBuild} />
-        <DocumentSlot role="chart" label="Chart PDF" onUploaded={setChart} enabled={ready} onBuildSelected={setChartBuild} />
+        <DocumentSlot role="policy" label="Policy PDF" onUploaded={setPolicy} submitting={busy} enabled={ready} onBuildSelected={setPolicyBuild} />
+        <DocumentSlot role="chart" label="Chart PDF" onUploaded={setChart} submitting={busy} enabled={ready} onBuildSelected={setChartBuild} />
       </div>
-      <fieldset className="metadata-fields">
+      <fieldset className="metadata-fields" disabled={busy}>
         <legend>Request metadata (optional)</legend>
         <div className="metadata-grid">
           {REQUEST_FIELDS.map((field) => (
@@ -166,6 +176,9 @@ export function Upload({
       >
         Start assessment
       </button>
+      {!buildsReady && (
+        <p className="note">Wait for preparation or choose a completed, non-rejected version for each selected build.</p>
+      )}
       {!ready && (
         <p className="note">
           {availability === 'checking'

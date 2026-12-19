@@ -188,6 +188,8 @@ export interface ChartFact {
   sources: SourceSpan[]
   polarity: string
   provenance: string
+  uncertainty?: string[]
+  conflicting_fact_ids?: string[]
   value?: number | null
   event_date?: string | null
   documentation_date?: string | null
@@ -344,6 +346,9 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
       error?.message ?? `The server returned status ${response.status}.`,
       error?.action,
     )
+  }
+  if (!body || typeof body !== 'object') {
+    throw new ApiRequestError(response.status, 'invalid_response', 'The server returned an unreadable response.')
   }
   return body as T
 }
